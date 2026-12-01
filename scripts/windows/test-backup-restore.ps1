@@ -69,6 +69,28 @@ try {
 
     $assertRestored = 'import { createRequire } from "node:module"; const require = createRequire(process.argv[2]); const Database = require("better-sqlite3"); const db=new Database(process.argv[3],{readonly:true,fileMustExist:true}); try { const r=db.prepare("SELECT value FROM mission19_acceptance WHERE id=1").get(); if(r?.value!=="before-backup") throw new Error("restore did not recover the saved row"); const integrity=db.pragma("integrity_check",{simple:true}); if(integrity!=="ok") throw new Error("integrity_check: " + integrity); } finally { db.close(); }'
     Invoke-SqliteScript $assertRestored @($databasePath)
+
+    $databaseRollback = "$databasePath.pre-restore-acceptance"
+    $configurationRollback = "$configurationPath.pre-restore-acceptance"
+    Copy-Item -LiteralPath $databasePath -Destination $databaseRollback
+    Copy-Item -LiteralPath $configurationPath -Destination $configurationRollback
+    Invoke-SqliteScript $mutate @($databasePath)
+    $restoreJournal = [ordered]@{
+      format = 1
+      databasePath = [System.IO.Path]::GetFullPath($databasePath)
+      databaseExisted = $true
+      databaseRollbackPath = $databaseRollback
+      databaseRollbackSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $databaseRollback).Hash.ToLowerInvariant()
+      configurationPath = $configurationPath
+      configurationExisted = $true
+      configurationRollbackPath = $configurationRollback
+      configurationRollbackSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $configurationRollback).Hash.ToLowerInvariant()
+    }
+    $journalPath = Join-Path $dataDirectory "restore-in-progress.json"
+    [System.IO.File]::WriteAllText($journalPath, ($restoreJournal | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+    Invoke-BackupScript @("-Action", "verify", "-BackupPath", $archive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
+    if (Test-Path -LiteralPath $journalPath) { throw "Interrupted-restore journal was not cleared after recovery." }
+    Invoke-SqliteScript $assertRestored @($databasePath)
   } finally { Pop-Location }
 
   $scheduledConfig = [ordered]@{
@@ -87,7 +109,7 @@ try {
   if ($health.lastStatus -ne "verified" -or $health.verified -ne $true -or $scheduledArchives.Count -ne 2) {
     throw "Scheduled backup verification or two-copy retention failed. Status=$($health.lastStatus), archives=$($scheduledArchives.Count)."
   }
-  Write-Host "Disposable Windows acceptance passed: encrypted backup, authenticated verification, tamper rejection, safe SQLite restore and verified scheduled retention."
+  Write-Host "Disposable Windows acceptance passed: encrypted backup, authenticated verification, tamper rejection, safe SQLite restore, interrupted-restore recovery and verified scheduled retention."
 } finally {
   $env:USERPROFILE = $originalProfile
   $env:TEMP = $originalTemp
