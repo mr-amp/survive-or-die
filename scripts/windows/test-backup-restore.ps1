@@ -19,6 +19,16 @@ function Invoke-BackupScript([string[]]$Arguments) {
   if ($LASTEXITCODE -ne 0) { throw "backup-restore.ps1 failed with exit code $LASTEXITCODE." }
 }
 
+function Invoke-SqliteScript([string]$Source, [string[]]$Arguments) {
+  $modulePath = Join-Path $env:TEMP ("sod-test-sqlite-" + [guid]::NewGuid().ToString("N") + ".mjs")
+  try {
+    [System.IO.File]::WriteAllText($modulePath, $Source, [System.Text.UTF8Encoding]::new($false))
+    $packagePath = [System.IO.Path]::GetFullPath((Join-Path $repositoryRoot "package.json"))
+    & node $modulePath $packagePath @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Disposable SQLite assertion failed with exit code $LASTEXITCODE." }
+  } finally { Remove-Item -LiteralPath $modulePath -Force -ErrorAction SilentlyContinue }
+}
+
 try {
   New-Item -ItemType Directory -Force -Path $dataDirectory, $archiveDirectory, $scheduledDirectory | Out-Null
   $env:USERPROFILE = $profile
@@ -37,9 +47,8 @@ try {
 
   Push-Location $repositoryRoot
   try {
-    $setup = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1]); db.exec("CREATE TABLE mission19_acceptance (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"); db.prepare("INSERT INTO mission19_acceptance(value) VALUES (?)").run("before-backup"); db.close();'
-    & node --input-type=module -e $setup $databasePath
-    if ($LASTEXITCODE -ne 0) { throw "Could not create the disposable SQLite database (exit $LASTEXITCODE)." }
+    $setup = 'import { createRequire } from "node:module"; const require = createRequire(process.argv[2]); const Database = require("better-sqlite3"); const db=new Database(process.argv[3]); db.exec("CREATE TABLE mission19_acceptance (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"); db.prepare("INSERT INTO mission19_acceptance(value) VALUES (?)").run("before-backup"); db.close();'
+    Invoke-SqliteScript $setup @($databasePath)
 
     $archive = Join-Path $archiveDirectory "round-trip.sodbackup"
     Invoke-BackupScript @("-Action", "backup", "-BackupPath", $archive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
@@ -54,14 +63,12 @@ try {
     & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $backupScript -Action verify -BackupPath $tampered -PassphraseFile $passphrasePath -NonInteractive
     if ($LASTEXITCODE -eq 0) { throw "A tampered encrypted archive unexpectedly passed verification." }
 
-    $mutate = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1]); db.prepare("UPDATE mission19_acceptance SET value=? WHERE id=1").run("after-backup"); db.close();'
-    & node --input-type=module -e $mutate $databasePath
-    if ($LASTEXITCODE -ne 0) { throw "Could not mutate the disposable database (exit $LASTEXITCODE)." }
+    $mutate = 'import { createRequire } from "node:module"; const require = createRequire(process.argv[2]); const Database = require("better-sqlite3"); const db=new Database(process.argv[3]); db.prepare("UPDATE mission19_acceptance SET value=? WHERE id=1").run("after-backup"); db.close();'
+    Invoke-SqliteScript $mutate @($databasePath)
     Invoke-BackupScript @("-Action", "restore", "-BackupPath", $archive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
 
-    $assertRestored = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1],{readonly:true,fileMustExist:true}); try { const r=db.prepare("SELECT value FROM mission19_acceptance WHERE id=1").get(); if(r?.value!=="before-backup") throw new Error("restore did not recover the saved row"); const integrity=db.pragma("integrity_check",{simple:true}); if(integrity!=="ok") throw new Error(`integrity_check: ${integrity}`); } finally { db.close(); }'
-    & node --input-type=module -e $assertRestored $databasePath
-    if ($LASTEXITCODE -ne 0) { throw "Restored SQLite state did not match the original snapshot (exit $LASTEXITCODE)." }
+    $assertRestored = 'import { createRequire } from "node:module"; const require = createRequire(process.argv[2]); const Database = require("better-sqlite3"); const db=new Database(process.argv[3],{readonly:true,fileMustExist:true}); try { const r=db.prepare("SELECT value FROM mission19_acceptance WHERE id=1").get(); if(r?.value!=="before-backup") throw new Error("restore did not recover the saved row"); const integrity=db.pragma("integrity_check",{simple:true}); if(integrity!=="ok") throw new Error("integrity_check: " + integrity); } finally { db.close(); }'
+    Invoke-SqliteScript $assertRestored @($databasePath)
   } finally { Pop-Location }
 
   $scheduledConfig = [ordered]@{

@@ -46,17 +46,23 @@ function Invoke-DatabaseCheck([string]$DatabasePath, [string]$DestinationPath = 
     throw "Database not found: $DatabasePath"
   }
   Push-Location $ProjectRoot
+  $modulePath = Join-Path ([System.IO.Path]::GetTempPath()) ("sod-sqlite-check-" + [guid]::NewGuid().ToString("N") + ".mjs")
   try {
     if ($DestinationPath) {
-      $script = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1],{readonly:true,fileMustExist:true}); try { await db.backup(process.argv[2]); } finally { db.close(); }'
-      & node --input-type=module -e $script $DatabasePath $DestinationPath
+      $script = 'import { createRequire } from "node:module"; const require = createRequire(process.argv[2]); const Database = require("better-sqlite3"); const db=new Database(process.argv[3],{readonly:true,fileMustExist:true}); try { await db.backup(process.argv[4]); } finally { db.close(); }'
+      [System.IO.File]::WriteAllText($modulePath, $script, [System.Text.UTF8Encoding]::new($false))
+      & node $modulePath ([System.IO.Path]::GetFullPath((Join-Path $ProjectRoot "package.json"))) $DatabasePath $DestinationPath
     } else {
-      $script = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1],{readonly:true,fileMustExist:true}); try { const r=db.pragma("integrity_check",{simple:true}); if(r!=="ok"){console.error(r);process.exitCode=1;} else {console.log("SQLite integrity_check: ok");} } finally { db.close(); }'
-      & node --input-type=module -e $script $DatabasePath
+      $script = 'import { createRequire } from "node:module"; const require = createRequire(process.argv[2]); const Database = require("better-sqlite3"); const db=new Database(process.argv[3],{readonly:true,fileMustExist:true}); try { const r=db.pragma("integrity_check",{simple:true}); if(r!=="ok"){console.error(r);process.exitCode=1;} else {console.log("SQLite integrity_check: ok");} } finally { db.close(); }'
+      [System.IO.File]::WriteAllText($modulePath, $script, [System.Text.UTF8Encoding]::new($false))
+      & node $modulePath ([System.IO.Path]::GetFullPath((Join-Path $ProjectRoot "package.json"))) $DatabasePath
     }
     if ($LASTEXITCODE -ne 0) { throw "SQLite backup or integrity verification failed (exit $LASTEXITCODE)." }
   }
-  finally { Pop-Location }
+  finally {
+    Remove-Item -LiteralPath $modulePath -Force -ErrorAction SilentlyContinue
+    Pop-Location
+  }
 }
 
 function ConvertTo-PlainText([System.Security.SecureString]$Value) {
