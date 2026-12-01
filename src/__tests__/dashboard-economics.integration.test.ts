@@ -55,6 +55,17 @@ describe("authenticated dashboard business workflow", () => {
         }), sampledAt, sampledAt);
       const logsPath = join(home, ".automaton", "logs");
       mkdirSync(logsPath, { recursive: true });
+      mkdirSync(join(home, ".automaton", "supervisor"), { recursive: true });
+      writeFileSync(join(home, ".automaton", "supervisor", "recovery-state.json"), JSON.stringify({
+        format: 1, failures: 2, nextAttemptAtUtc: "2026-12-01T12:00:00.000Z", lastExitCode: 1,
+      }));
+      writeFileSync(join(home, ".automaton", "backup-schedule.json"), JSON.stringify({
+        format: 1, frequency: "daily", at: "03:00", retentionCount: 7, backupDirectory: "C:\\private\\backups",
+      }));
+      writeFileSync(join(home, ".automaton", "backup-health.json"), JSON.stringify({
+        format: 1, lastStatus: "verified", verified: true, archiveName: "verified.sodbackup",
+        archiveSha256: "a".repeat(64), lastCompletedAtUtc: sampledAt,
+      }));
       writeFileSync(join(logsPath, "self-mod-isolation-readiness.json"), JSON.stringify({
         detectedAt: "2026-11-25T00:00:00.000Z", operatingSystem: "Windows", edition: "Professional",
         readyForOwnerReview: true, candidateExecutionEnabled: true, blockers: [],
@@ -112,6 +123,12 @@ describe("authenticated dashboard business workflow", () => {
           retryCount: 1, maxRetries: 3, goalTitle: "Resource and task history",
           result: { success: true, output: "Completed safely", duration: 42, costCents: 0 },
         }],
+      });
+      expect((await fetch(`${base}/api/operations/local`)).status).toBe(401);
+      const localOperations = await fetch(`${base}/api/operations/local`, { headers });
+      expect(await localOperations.json()).toMatchObject({
+        supervisor: { failures: 2, lastExitCode: 1 },
+        backup: { configured: true, frequency: "daily", retentionCount: 7, verified: true, archiveName: "verified.sodbackup" },
       });
       const claimReviews = await fetch(`${base}/api/claim-reviews`, { headers });
       expect(await claimReviews.json()).toMatchObject({ factualTruthVerified: false, items: [{ id: claimReview!.id, ownerDecision: "pending", assessment: { classification: "single_source", sources: [{ evidenceId: evidence!.id, verificationStatus: "unverified" }] } }] });

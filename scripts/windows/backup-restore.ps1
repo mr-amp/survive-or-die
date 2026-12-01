@@ -3,13 +3,26 @@ param(
   [Parameter(Mandatory = $true)]
   [ValidateSet("backup", "restore", "verify")]
   [string]$Action,
-  [string]$BackupPath
+  [string]$BackupPath,
+  [string]$PassphraseFile,
+  [switch]$NonInteractive
 )
 
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $DataDir = Join-Path $env:USERPROFILE ".automaton"
 $ConfigPath = Join-Path $DataDir "automaton.json"
+$script:ScheduledPassphrase = $null
+if ($NonInteractive -and [string]::IsNullOrWhiteSpace($PassphraseFile)) { throw "Non-interactive backup requires an owner-protected DPAPI passphrase file." }
+if ($PassphraseFile) {
+  $keyPath = [System.IO.Path]::GetFullPath($PassphraseFile)
+  $dataRoot = [System.IO.Path]::GetFullPath($DataDir).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+  if (-not $keyPath.StartsWith($dataRoot, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+    throw "Passphrase file must be an existing DPAPI file under the current user's .automaton directory."
+  }
+  try { $script:ScheduledPassphrase = ConvertTo-SecureString (Get-Content -Raw -LiteralPath $keyPath) }
+  catch { throw "Could not unlock the DPAPI passphrase file for this Windows user. No backup or restore was performed." }
+}
 
 function Write-Status([string]$Message) {
   Write-Host "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')] $Message"
@@ -56,7 +69,7 @@ function Quote-ProcessArgument([string]$Value) {
   return '"' + $Value.Replace('"', '\"') + '"'
 }
 
-function Invoke-BackupCrypto([string]$Operation, [string]$InputPath, [string]$OutputPath = "") {
+function Invoke-BackupCrypto([string]$Operation, [string]$InputPath, [string]$OutputPath = "", [System.Security.SecureString]$Passphrase = $null) {
   $helper = Join-Path $ProjectRoot "dist/windows/backup-crypto.js"
   if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
     throw "Backup encryption helper is missing. From the repository folder, run 'pnpm build' and retry."
@@ -76,17 +89,32 @@ function Invoke-BackupCrypto([string]$Operation, [string]$InputPath, [string]$Ou
   $plainPassphrase = $null
   $plainConfirmation = $null
   $started = $false
+  $ownsPassphrase = $false
   $process = New-Object System.Diagnostics.Process
   $process.StartInfo = $processInfo
   try {
+    if ($null -eq $Passphrase) { $Passphrase = $script:ScheduledPassphrase }
     if ($Operation -eq "encrypt") {
-      $securePassphrase = Read-Host "Create a backup encryption passphrase (at least 12 characters; store it separately)" -AsSecureString
-      $secureConfirmation = Read-Host "Confirm the backup encryption passphrase" -AsSecureString
-      $plainPassphrase = ConvertTo-PlainText $securePassphrase
-      $plainConfirmation = ConvertTo-PlainText $secureConfirmation
+      if ($Passphrase) {
+        $securePassphrase = $Passphrase
+        $plainPassphrase = ConvertTo-PlainText $securePassphrase
+        $plainConfirmation = $plainPassphrase
+      } else {
+        if ($NonInteractive) { throw "No scheduled backup passphrase is available." }
+        $securePassphrase = Read-Host "Create a backup encryption passphrase (at least 12 characters; store it separately)" -AsSecureString
+        $secureConfirmation = Read-Host "Confirm the backup encryption passphrase" -AsSecureString
+        $ownsPassphrase = $true
+        $plainPassphrase = ConvertTo-PlainText $securePassphrase
+        $plainConfirmation = ConvertTo-PlainText $secureConfirmation
+      }
       if ($plainPassphrase -cne $plainConfirmation) { throw "Passphrases did not match; backup was not encrypted." }
     } elseif ($Operation -eq "decrypt") {
-      $securePassphrase = Read-Host "Enter the backup encryption passphrase" -AsSecureString
+      if ($Passphrase) { $securePassphrase = $Passphrase }
+      else {
+        if ($NonInteractive) { throw "No scheduled backup passphrase is available." }
+        $securePassphrase = Read-Host "Enter the backup encryption passphrase" -AsSecureString
+        $ownsPassphrase = $true
+      }
       $plainPassphrase = ConvertTo-PlainText $securePassphrase
     }
     if (-not $process.Start()) { throw "Could not start the backup encryption helper." }
@@ -107,7 +135,7 @@ function Invoke-BackupCrypto([string]$Operation, [string]$InputPath, [string]$Ou
   finally {
     if ($started -and -not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
     $process.Dispose()
-    if ($securePassphrase) { $securePassphrase.Dispose() }
+    if ($ownsPassphrase -and $securePassphrase) { $securePassphrase.Dispose() }
     if ($secureConfirmation) { $secureConfirmation.Dispose() }
     $plainPassphrase = $null
     $plainConfirmation = $null

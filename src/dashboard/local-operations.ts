@@ -1,0 +1,71 @@
+import fs from "node:fs";
+import path from "node:path";
+
+const MAX_STATUS_BYTES = 16 * 1024;
+
+function readPrivateJson(filePath: string): Record<string, unknown> | null {
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_STATUS_BYTES) return null;
+    const value: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeText(value: unknown, maximum = 200): string | null {
+  return typeof value === "string" && value.length <= maximum ? value : null;
+}
+
+export function localOperationsPayload(dataDirectory: string) {
+  const supervisorDirectory = path.join(dataDirectory, "supervisor");
+  const recovery = readPrivateJson(path.join(supervisorDirectory, "recovery-state.json"));
+  const backupSchedule = readPrivateJson(path.join(dataDirectory, "backup-schedule.json"));
+  const backupHealth = readPrivateJson(path.join(dataDirectory, "backup-health.json"));
+  let ownerStop = false;
+  try {
+    const stop = fs.lstatSync(path.join(dataDirectory, "STOP"));
+    ownerStop = stop.isFile() && !stop.isSymbolicLink();
+  } catch { /* no persistent stop marker */ }
+
+  const failures = recovery?.format === 1 && typeof recovery.failures === "number" && Number.isInteger(recovery.failures) && recovery.failures >= 0 && recovery.failures <= 5
+    ? Number(recovery.failures)
+    : null;
+  const frequency = backupSchedule?.format === 1 && ["daily", "weekly"].includes(String(backupSchedule.frequency))
+    ? String(backupSchedule.frequency)
+    : null;
+  const scheduledTime = frequency && typeof backupSchedule?.at === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(backupSchedule.at)
+    ? backupSchedule.at
+    : null;
+  const retentionCount = frequency && typeof backupSchedule?.retentionCount === "number" && Number.isInteger(backupSchedule.retentionCount) && backupSchedule.retentionCount >= 2 && backupSchedule.retentionCount <= 90
+    ? Number(backupSchedule.retentionCount)
+    : null;
+  const archiveNameValue = safeText(backupHealth?.archiveName, 180);
+  const archiveName = archiveNameValue && path.basename(archiveNameValue) === archiveNameValue && archiveNameValue.endsWith(".sodbackup")
+    ? archiveNameValue
+    : null;
+  const healthVerified = backupHealth?.format === 1 && backupHealth.verified === true && backupHealth.lastStatus === "verified" &&
+    archiveName !== null && typeof backupHealth.archiveSha256 === "string" && /^[a-f0-9]{64}$/.test(backupHealth.archiveSha256);
+
+  return {
+    supervisor: {
+      status: ownerStop ? "owner_stopped" : failures === null ? "unknown" : "state_available",
+      ownerStop,
+      failures,
+      nextAttemptAtUtc: safeText(recovery?.nextAttemptAtUtc, 40),
+      lastExitCode: typeof recovery?.lastExitCode === "number" && Number.isInteger(recovery.lastExitCode) ? recovery.lastExitCode : null,
+    },
+    backup: {
+      configured: Boolean(frequency && scheduledTime && retentionCount),
+      frequency,
+      scheduledTime,
+      retentionCount,
+      lastStatus: backupHealth?.lastStatus === "verified" || backupHealth?.lastStatus === "failed" ? backupHealth.lastStatus : "unknown",
+      lastCompletedAtUtc: safeText(backupHealth?.lastCompletedAtUtc, 40),
+      archiveName: healthVerified ? archiveName : null,
+      verified: healthVerified,
+      error: backupHealth?.lastStatus === "failed" ? safeText(backupHealth.error, 500) : null,
+    },
+  };
+}

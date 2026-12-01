@@ -2,6 +2,17 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 19 — Mission 18 integration and Windows operations (1 December 2026)
+
+- Verified the working branch and live origin at `work/local-first-windows`, commit `254cd9e72f9b14f8fad4bc6186bf6d52db978ec7`; `main` remains `d8f816881fd24b6f5e3d616e59edec387a447667`. The worktree was clean before Mission 19 changes.
+- Recovered the 13,724-byte `mission18-batch3-candidate.zip` from the selected Library result. It contained ten files. The three Node helpers and their four focused tests were reviewed against this exact branch; the recovery policy was previously standalone and was not connected to `run-agent.ps1`.
+- Integrated 10 MiB/three-generation log rotation, a 512 MiB startup disk preflight, and the tested 1/2/4/8/15-minute retry policy into a single Windows process supervisor. It persists retry timing, stops after five retries, resets the budget only after a run lasts 30 minutes, uses a per-user mutex and orphan-process check, streams bounded output to rotating logs, and honors a persistent owner-stop marker. The Task Scheduler restart loop was removed to prevent competing retries. `start-agent.ps1` is the explicit resume path.
+- Added scheduled encrypted local backups. The owner configures a daily or weekly Task Scheduler job; its passphrase is DPAPI-protected for that Windows account. Each new archive is created from a SQLite online snapshot and fully verified before retention; pruning deletes only archives that independently verify and always leaves the new verified copy. The dashboard exposes bounded, authenticated, read-only supervisor/backup status and fails closed on malformed or oversized status files.
+- Updated an existing knowledge-store test that used midnight on 1 December 2026 as a future expiry; that fixture had become expired during the 1 December test run. It now uses a one-minute-ahead timestamp.
+- Using Node 24.22.3 and pnpm 10.28.1: frozen dependency install, typecheck, production build, all 13 bounded offline groups (1,704 tests across 77 files), 13 Mission 18 Node tests, dashboard/knowledge focused checks (24), security filter (124), financial filter (38), and full plus production dependency audits passed. Both audits reported no known vulnerabilities. The first full-suite run exposed the stale expiry fixture; after correcting it, the complete repeat run passed.
+- The PowerShell scripts, Task Scheduler behavior, DPAPI backup execution, and live restart/stop scenarios have not been executed in this Linux environment. Hosted Windows CI for this changed checkpoint is pending; no Windows or target-laptop acceptance is claimed. Candidate-code execution and update activation remain disabled.
+- No existing product completion row is promoted solely by the new implementation: isolated candidate execution, activation/rollback, actual Windows operational acceptance, local Ollama performance, and real-world income remain incomplete. The existing capability scores remain unchanged until the current register criteria are met and the new hosted Windows run is independently verified.
+
 ## Mission 17 — remote readiness implementation (28 November 2026)
 
 - Recovered a complete Git checkout and independently verified `work/local-first-windows` at `625fd4f7ecb0cacd0870460d3a96ace75702d4ab`; the repository was clean before changes. `main` remains at `d8f816881fd24b6f5e3d616e59edec387a447667`.

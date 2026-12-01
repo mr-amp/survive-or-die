@@ -30,15 +30,17 @@ The model download needs several gigabytes of free disk space and may take time.
 
 ## 3. Start and stop
 
-Start manually with `scripts\windows\run-agent.ps1`. Stop with **Ctrl+C**. The SQLite database, wallet, configuration, memory, and logs stay under `%USERPROFILE%\.automaton`. Back up this directory before reinstalling Windows or moving the agent.
+Start manually with `scripts\windows\start-agent.ps1`, which clears a previous owner stop and starts the bounded supervisor. The SQLite database, wallet, configuration, memory, and logs stay under `%USERPROFILE%\.automaton`. Back up this directory before reinstalling Windows or moving the agent.
 
-For an emergency stop, press **Ctrl+C** in the agent's PowerShell window. If it was started by Task Scheduler, run `Stop-ScheduledTask -TaskName SurviveOrDieAgent` in PowerShell. Do not end unrelated `node.exe` processes; the runtime does not have permission to override the owner's stop request.
+For an emergency stop, run `scripts\windows\stop-startup.ps1` in PowerShell. It writes a persistent owner-stop marker, disables this application's scheduled task, and stops only a Node process whose command line points to this checkout. To resume deliberately, run `scripts\windows\start-agent.ps1`; it clears the stop marker and crash lockout, re-enables the task if installed, and starts the agent under supervision. Do not end unrelated `node.exe` processes.
 
 If startup reports Ollama is unavailable, open Ollama and check `ollama list`. If the configured model is missing, run `ollama pull llama3.1:8b`. In local-only mode the runtime refuses to start without the local server and selected model; it does not fall back to Conway or paid inference.
 
 ## 4. Automatic startup and crash recovery
 
-After a successful manual start, stop the agent with Ctrl+C. Run `scripts\windows\install-startup.ps1` to register a per-user Task Scheduler task. It starts at sign-in and retries a failed process up to five times at one-minute intervals. It does not run before you sign in.
+Run `scripts\windows\install-startup.ps1` to register a per-user Task Scheduler task. It starts at sign-in and does not run before you sign in. The application supervisor is the sole crash-recovery mechanism: it permits five retries with delays of 1, 2, 4, 8 and 15 minutes, then stops until the owner resumes it. The retry counter resets after a run lasting at least 30 minutes. The next retry time and last exit code are saved under `%USERPROFILE%\.automaton\supervisor`; damaged recovery state blocks automatic startup rather than guessing.
+
+The supervisor rejects a second instance with a per-user Windows mutex and checks for a matching orphaned agent process before launch. A persistent `%USERPROFILE%\.automaton\STOP` marker cancels pending retries and prevents startup. Reinstalling the startup task does not clear an owner stop; `start-agent.ps1` is the explicit resume action. Agent console output is streamed to `logs\agent.log`; it rotates at 10 MiB and retains three old generations. A 64 KiB per-line cap bounds oversize output. Each launch checks the data volume for at least 512 MiB free; disk use is not continuously monitored while the process runs.
 
 Remove the task with `scripts\windows\uninstall.ps1`. Uninstall keeps your data by default. To delete the wallet, configuration, SQLite database, memory, and logs too, run `uninstall.ps1 -DeleteData` and review the confirmation.
 
@@ -74,6 +76,24 @@ powershell -ExecutionPolicy Bypass -File .\scripts\windows\backup-restore.ps1 -A
 ```
 
 The encryption helper is part of the project build; run `pnpm build` after installing dependencies. The Windows PowerShell parser CI job includes this script, but neither the script nor database recovery has been run on the target laptop yet. Test with a disposable profile before relying on it for recovery.
+
+### Scheduled encrypted backups
+
+After confirming a manual encrypted backup and restore path, configure a local scheduled backup (this prompts once for an owner-chosen passphrase):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\backup-schedule.ps1 -Action configure -Frequency daily -At 03:00 -RetentionCount 7
+```
+
+Use `-Frequency weekly` for a Sunday schedule. The scheduled task runs as the current Windows user, creates a SQLite online snapshot, encrypts it, fully verifies the new archive, then prunes only older archives that independently pass verification. It keeps at least one verified archive and leaves corrupt or unverifiable archives untouched. The run stops before writing if the local backup volume lacks approximately 512 MiB plus twice the database size. Task Scheduler does not run while this user is logged off; when Windows is available again, `StartWhenAvailable` runs a missed task.
+
+The DPAPI-protected passphrase file is bound to this Windows user profile and is never included in the backup. Keep the separately written passphrase recovery copy: the DPAPI file may not decrypt after profile loss or on another computer. To disable the schedule without deleting backups or its DPAPI key, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\backup-schedule.ps1 -Action remove
+```
+
+The dashboard displays the latest local schedule and verification report read-only. Check `%USERPROFILE%\.automaton\backup-health.json` and `backup-schedule.log` after a scheduled run. Before trusting recovery, perform a manual restore acceptance test against a disposable Windows profile; a hosted build or a green backup report is not proof that the target laptop can restore.
 ## 6. Private Android dashboard (optional)
 
 The runtime starts an authenticated dashboard on `http://127.0.0.1:41555` by default. It binds only to this computer. On the laptop, copy the owner token from `%USERPROFILE%\.automaton\dashboard-token` using a private method, then install and sign in to Tailscale on both the laptop and Android phone. In a PowerShell window on the laptop, run:

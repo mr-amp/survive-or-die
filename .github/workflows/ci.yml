@@ -86,6 +86,8 @@ jobs:
         run: pnpm run typecheck
       - name: Production build
         run: pnpm run build
+      - name: Test startup log retention and disk preflight
+        run: node --test scripts/windows/rotate-agent-log.test.mjs scripts/windows/check-disk-space.test.mjs scripts/windows/recovery-policy.test.mjs
       - name: Parse all installer and recovery scripts
         shell: pwsh
         run: |

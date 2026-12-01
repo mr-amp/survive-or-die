@@ -56,6 +56,7 @@ describe("KnowledgeStore", () => {
   });
 
   it("add persists all entry fields", () => {
+    const futureExpiry = new Date(Date.now() + 60_000).toISOString();
     const id = addKnowledge({
       category: "market",
       key: "pricing-signal",
@@ -63,7 +64,7 @@ describe("KnowledgeStore", () => {
       source: "agent-market",
       confidence: 0.9,
       tokenCount: 99,
-      expiresAt: "2026-12-01T00:00:00.000Z",
+      expiresAt: futureExpiry,
     });
 
     const entry = store.get(id);
@@ -72,7 +73,7 @@ describe("KnowledgeStore", () => {
     expect(entry?.key).toBe("pricing-signal");
     expect(entry?.source).toBe("agent-market");
     expect(entry?.tokenCount).toBe(99);
-    expect(entry?.expiresAt).toBe("2026-12-01T00:00:00.000Z");
+    expect(entry?.expiresAt).toBe(futureExpiry);
   });
 
   it("get returns null for unknown id", () => {
