@@ -1,0 +1,88 @@
+$ErrorActionPreference = "Stop"
+
+$originalProfile = $env:USERPROFILE
+$originalTemp = $env:TEMP
+$profile = Join-Path $env:RUNNER_TEMP ("sod-backup-acceptance-" + [guid]::NewGuid().ToString("N"))
+$dataDirectory = Join-Path $profile ".automaton"
+$databasePath = Join-Path $dataDirectory "state.db"
+$configurationPath = Join-Path $dataDirectory "automaton.json"
+$passphrasePath = Join-Path $dataDirectory "backup-passphrase.dpapi"
+$archiveDirectory = Join-Path $profile "Backups"
+$scheduledDirectory = Join-Path $profile "ScheduledBackups"
+$backupScript = Join-Path $PSScriptRoot "backup-restore.ps1"
+$scheduleScript = Join-Path $PSScriptRoot "backup-schedule.ps1"
+$repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
+$windowsPowerShell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+
+function Invoke-BackupScript([string[]]$Arguments) {
+  & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $backupScript @Arguments
+  if ($LASTEXITCODE -ne 0) { throw "backup-restore.ps1 failed with exit code $LASTEXITCODE." }
+}
+
+try {
+  New-Item -ItemType Directory -Force -Path $dataDirectory, $archiveDirectory, $scheduledDirectory | Out-Null
+  $env:USERPROFILE = $profile
+  $env:TEMP = Join-Path $profile "Temp"
+  New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+  $config = [ordered]@{ dbPath = "%USERPROFILE%\.automaton\state.db"; localOnly = $true; localProfile = "16gb" }
+  [System.IO.File]::WriteAllText($configurationPath, ($config | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+  $securePassphrase = ConvertTo-SecureString "mission19-disposable-backup-passphrase" -AsPlainText -Force
+  try {
+    $protectedPassphrase = ConvertFrom-SecureString $securePassphrase
+    [System.IO.File]::WriteAllText($passphrasePath, $protectedPassphrase, [System.Text.UTF8Encoding]::new($false))
+  } finally {
+    $securePassphrase.Dispose()
+    $protectedPassphrase = $null
+  }
+
+  Push-Location $repositoryRoot
+  try {
+    $setup = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1]); db.exec("CREATE TABLE mission19_acceptance (id INTEGER PRIMARY KEY, value TEXT NOT NULL)"); db.prepare("INSERT INTO mission19_acceptance(value) VALUES (?)").run("before-backup"); db.close();'
+    & node --input-type=module -e $setup $databasePath
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the disposable SQLite database (exit $LASTEXITCODE)." }
+
+    $archive = Join-Path $archiveDirectory "round-trip.sodbackup"
+    Invoke-BackupScript @("-Action", "backup", "-BackupPath", $archive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
+    Invoke-BackupScript @("-Action", "verify", "-BackupPath", $archive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
+
+    $tampered = Join-Path $archiveDirectory "tampered.sodbackup"
+    [System.IO.File]::Copy($archive, $tampered)
+    $bytes = [System.IO.File]::ReadAllBytes($tampered)
+    if ($bytes.Length -lt 64) { throw "Encrypted archive was unexpectedly short." }
+    $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 1
+    [System.IO.File]::WriteAllBytes($tampered, $bytes)
+    & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $backupScript -Action verify -BackupPath $tampered -PassphraseFile $passphrasePath -NonInteractive
+    if ($LASTEXITCODE -eq 0) { throw "A tampered encrypted archive unexpectedly passed verification." }
+
+    $mutate = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1]); db.prepare("UPDATE mission19_acceptance SET value=? WHERE id=1").run("after-backup"); db.close();'
+    & node --input-type=module -e $mutate $databasePath
+    if ($LASTEXITCODE -ne 0) { throw "Could not mutate the disposable database (exit $LASTEXITCODE)." }
+    Invoke-BackupScript @("-Action", "restore", "-BackupPath", $archive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
+
+    $assertRestored = 'import Database from "better-sqlite3"; const db=new Database(process.argv[1],{readonly:true,fileMustExist:true}); try { const r=db.prepare("SELECT value FROM mission19_acceptance WHERE id=1").get(); if(r?.value!=="before-backup") throw new Error("restore did not recover the saved row"); const integrity=db.pragma("integrity_check",{simple:true}); if(integrity!=="ok") throw new Error(`integrity_check: ${integrity}`); } finally { db.close(); }'
+    & node --input-type=module -e $assertRestored $databasePath
+    if ($LASTEXITCODE -ne 0) { throw "Restored SQLite state did not match the original snapshot (exit $LASTEXITCODE)." }
+  } finally { Pop-Location }
+
+  $scheduledConfig = [ordered]@{
+    format = 1; frequency = "daily"; at = "03:00"; retentionCount = 2
+    backupDirectory = $scheduledDirectory; updatedAtUtc = [DateTimeOffset]::UtcNow.ToString("o")
+  }
+  [System.IO.File]::WriteAllText((Join-Path $dataDirectory "backup-schedule.json"), ($scheduledConfig | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+  for ($run = 1; $run -le 3; $run++) {
+    & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $scheduleScript -Action run
+    if ($LASTEXITCODE -ne 0) { throw "Scheduled backup run $run failed with exit code $LASTEXITCODE." }
+    Start-Sleep -Milliseconds 1100
+  }
+  $healthPath = Join-Path $dataDirectory "backup-health.json"
+  $health = Get-Content -Raw -LiteralPath $healthPath | ConvertFrom-Json
+  $scheduledArchives = @(Get-ChildItem -LiteralPath $scheduledDirectory -Filter "*.sodbackup" -File)
+  if ($health.lastStatus -ne "verified" -or $health.verified -ne $true -or $scheduledArchives.Count -ne 2) {
+    throw "Scheduled backup verification or two-copy retention failed. Status=$($health.lastStatus), archives=$($scheduledArchives.Count)."
+  }
+  Write-Host "Disposable Windows acceptance passed: encrypted backup, authenticated verification, tamper rejection, safe SQLite restore and verified scheduled retention."
+} finally {
+  $env:USERPROFILE = $originalProfile
+  $env:TEMP = $originalTemp
+  Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue
+}

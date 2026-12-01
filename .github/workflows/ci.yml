@@ -103,6 +103,9 @@ jobs:
             }
             Write-Host "Parsed $($script.Name)"
           }
+      - name: Exercise encrypted backup, restore and scheduled retention
+        shell: pwsh
+        run: .\scripts\windows\test-backup-restore.ps1
       - name: Run complete bounded offline suite
         run: pnpm run test:offline:groups -- --group-size=6 --timeout-ms=180000 --results="${{ runner.temp }}\sod-offline-tests.json"
         timeout-minutes: 35
