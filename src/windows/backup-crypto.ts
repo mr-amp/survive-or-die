@@ -88,8 +88,10 @@ async function writeExclusive(path: string, bytes: Uint8Array): Promise<void> {
 }
 
 async function runCli(args: string[]): Promise<void> {
-  const [operation, inputPath, outputPath] = args;
+  const [operation, inputPath, outputPath, ...options] = args;
   if (!operation || !inputPath) throw new Error("Usage: backup-crypto <detect|encrypt|decrypt> <input> [output]");
+  const preconfirmed = options.length === 1 && options[0] === "--preconfirmed";
+  if (options.length > 0 && (!preconfirmed || operation !== "encrypt")) throw new Error("Unsupported backup encryption option.");
   const input = await readFile(inputPath);
   if (operation === "detect") {
     process.stdout.write(isEncryptedBackup(input) ? "encrypted\n" : "legacy-plaintext\n");
@@ -97,7 +99,7 @@ async function runCli(args: string[]): Promise<void> {
   }
   if (!outputPath) throw new Error("An output path is required.");
   if (operation === "encrypt") {
-    const passphrase = await readPassphrase(true);
+    const passphrase = await readPassphrase(!preconfirmed);
     await writeExclusive(outputPath, encryptBackup(input, passphrase));
     process.stdout.write("Encrypted backup written.\n");
     return;

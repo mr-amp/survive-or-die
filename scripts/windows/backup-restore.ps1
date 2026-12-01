@@ -84,7 +84,6 @@ function Invoke-BackupCrypto([string]$Operation, [string]$InputPath, [string]$Ou
   if ($OutputPath) { $arguments += $OutputPath }
   $processInfo = New-Object System.Diagnostics.ProcessStartInfo
   $processInfo.FileName = (Get-Command node -ErrorAction Stop).Source
-  $processInfo.Arguments = (($arguments | ForEach-Object { Quote-ProcessArgument ([string]$_) }) -join " ")
   $processInfo.UseShellExecute = $false
   $processInfo.CreateNoWindow = $true
   $processInfo.RedirectStandardInput = $true
@@ -105,6 +104,7 @@ function Invoke-BackupCrypto([string]$Operation, [string]$InputPath, [string]$Ou
         $securePassphrase = $Passphrase
         $plainPassphrase = ConvertTo-PlainText $securePassphrase
         $plainConfirmation = $plainPassphrase
+        if ($NonInteractive) { $arguments += "--preconfirmed" }
       } else {
         if ($NonInteractive) { throw "No scheduled backup passphrase is available." }
         $securePassphrase = Read-Host "Create a backup encryption passphrase (at least 12 characters; store it separately)" -AsSecureString
@@ -123,11 +123,12 @@ function Invoke-BackupCrypto([string]$Operation, [string]$InputPath, [string]$Ou
       }
       $plainPassphrase = ConvertTo-PlainText $securePassphrase
     }
+    $processInfo.Arguments = (($arguments | ForEach-Object { Quote-ProcessArgument ([string]$_) }) -join " ")
     if (-not $process.Start()) { throw "Could not start the backup encryption helper." }
     $started = $true
     if ($Operation -eq "encrypt") {
       $process.StandardInput.WriteLine($plainPassphrase)
-      $process.StandardInput.WriteLine($plainConfirmation)
+      if (-not $NonInteractive) { $process.StandardInput.WriteLine($plainConfirmation) }
     } elseif ($Operation -eq "decrypt") {
       $process.StandardInput.WriteLine($plainPassphrase)
     }
