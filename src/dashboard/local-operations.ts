@@ -51,7 +51,7 @@ export function localOperationsPayload(dataDirectory: string, now = new Date()) 
     archiveName !== null && typeof backupHealth.archiveSha256 === "string" && /^[a-f0-9]{64}$/.test(backupHealth.archiveSha256);
   const healthUpdatedAt = Date.parse(String(runtimeHealth?.updatedAtUtc ?? ""));
   const healthFresh = runtimeHealth?.format === 1 && Number.isFinite(healthUpdatedAt) && healthUpdatedAt <= now.getTime() && now.getTime() - healthUpdatedAt <= 90_000;
-  const healthState = healthFresh && ["healthy", "critical_disk_space", "owner_stop", "unresponsive_process", "exited"].includes(String(runtimeHealth?.state))
+  const healthState = healthFresh && ["healthy", "critical_disk_space", "owner_stop", "unresponsive_process", "health_monitor_failure", "process_termination_failed", "exited"].includes(String(runtimeHealth?.state))
     ? String(runtimeHealth.state)
     : runtimeHealth?.format === 1 ? "stale" : "unknown";
   const updateBlockers = Array.isArray(updateState?.blockers)
@@ -81,6 +81,7 @@ export function localOperationsPayload(dataDirectory: string, now = new Date()) 
         ? runtimeHealth.availableMemoryBytes
         : null,
       memoryPressure: healthFresh && runtimeHealth?.memoryPressure === true,
+      monitorError: healthFresh ? safeText(runtimeHealth?.monitorError, 500) : null,
       updatedAtUtc: safeText(runtimeHealth?.updatedAtUtc, 40),
     },
     update: {

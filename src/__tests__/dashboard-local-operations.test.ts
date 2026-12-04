@@ -75,6 +75,26 @@ describe("local dashboard operations status", () => {
     expect(payload.update.blockers).toEqual(["trusted_activation_executor_not_installed"]);
   });
 
+  it("surfaces fresh monitor failure and failed-termination states to the owner", () => {
+    const directory = fixture();
+    fs.mkdirSync(path.join(directory, "supervisor"));
+    const file = path.join(directory, "supervisor", "health-status.json");
+    for (const scenario of [
+      { state: "health_monitor_failure", processAlive: false },
+      { state: "process_termination_failed", processAlive: true },
+    ]) {
+      fs.writeFileSync(file, JSON.stringify({
+        format: 1, ...scenario, monitorError: "disk health sensor unavailable",
+        updatedAtUtc: "2026-12-04T12:00:00.000Z",
+      }));
+      const payload = localOperationsPayload(directory, new Date("2026-12-04T12:00:30.000Z"));
+      expect(payload.runtimeHealth).toMatchObject({
+        state: scenario.state, processAlive: scenario.processAlive,
+        monitorError: "disk health sensor unavailable", stale: false,
+      });
+    }
+  });
+
   it("fails closed when the supervisor health record is stale or future-dated", () => {
     const directory = fixture();
     fs.mkdirSync(path.join(directory, "supervisor"));
