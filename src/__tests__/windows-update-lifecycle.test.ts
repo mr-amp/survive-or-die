@@ -54,6 +54,14 @@ describe("exact owner-approved update readiness", () => {
     expect(evaluate({ currentVersion: "base-2" }).blockers).toContain("baseline_changed");
   });
 
+  it("fails closed when the trusted evaluation clock is invalid", () => {
+    const result = evaluate({ now: new Date(Number.NaN) });
+    expect(result.blockers).toContain("evaluation_clock_invalid");
+    expect(result.blockers).toContain("candidate_timestamp_invalid");
+    expect(result.blockers).toContain("owner_approval_expired_or_invalid");
+    expect(result.activationAllowed).toBe(false);
+  });
+
   it("requires a verified pre-update backup and every isolation guarantee", () => {
     const result = evaluate({ backup: { ...backup, verified: false }, isolation: { ...isolation, cpuLimited: false, networkDenied: false } });
     expect(result.blockers).toContain("verified_pre_update_backup_missing");

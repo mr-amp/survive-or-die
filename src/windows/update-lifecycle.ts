@@ -80,6 +80,8 @@ export function evaluateUpdateReadiness(input: {
   const { candidate, approval, backup, currentVersion, isolation } = input;
   const now = input.now ?? new Date();
   const blockers: string[] = [];
+  const nowMs = now instanceof Date ? now.getTime() : Number.NaN;
+  if (!Number.isFinite(nowMs)) blockers.push("evaluation_clock_invalid");
   if (!CANDIDATE_ID.test(candidate.candidateId) || !SHA256.test(candidate.packageSha256) ||
       candidate.packageSha256 !== candidate.observedPackageSha256 || !SHA256.test(candidate.manifestSha256) ||
       candidate.manifestSha256 !== candidate.observedManifestSha256) {
@@ -89,7 +91,7 @@ export function evaluateUpdateReadiness(input: {
   if (candidate.compatibility !== "passed") blockers.push("compatibility_not_passed");
   if (candidate.validation !== "passed") blockers.push("candidate_validation_not_passed");
   const preparedAt = Date.parse(candidate.preparedAt);
-  if (!Number.isFinite(preparedAt) || preparedAt > now.getTime()) blockers.push("candidate_timestamp_invalid");
+  if (!Number.isFinite(preparedAt) || !Number.isFinite(nowMs) || preparedAt > nowMs) blockers.push("candidate_timestamp_invalid");
   if (!approval) blockers.push("owner_approval_missing");
   else {
     let expectedBinding: string | null = null;
@@ -100,7 +102,7 @@ export function evaluateUpdateReadiness(input: {
         approval.manifestSha256 !== candidate.manifestSha256 || approval.baselineVersion !== currentVersion ||
         approval.bindingSha256 !== expectedBinding) blockers.push("owner_approval_binding_mismatch");
     if (approval.revokedAt) blockers.push("owner_approval_revoked");
-    if (!Number.isFinite(expires) || expires <= now.getTime() || !Number.isFinite(approved) || approved > now.getTime() ||
+    if (!Number.isFinite(expires) || !Number.isFinite(nowMs) || expires <= nowMs || !Number.isFinite(approved) || approved > nowMs ||
         expires <= approved || expires - approved > 24 * 60 * 60_000 || approved < preparedAt) {
       blockers.push("owner_approval_expired_or_invalid");
     }
@@ -108,7 +110,7 @@ export function evaluateUpdateReadiness(input: {
   const backupCreatedAt = backup ? Date.parse(backup.createdAt) : Number.NaN;
   const approvalTime = approval ? Date.parse(approval.approvedAt) : Number.NaN;
   if (!backup || !backup.verified || !SHA256.test(backup.archiveSha256) || backup.baselineVersion !== currentVersion ||
-      !Number.isFinite(backupCreatedAt) || backupCreatedAt > now.getTime() ||
+      !Number.isFinite(backupCreatedAt) || !Number.isFinite(nowMs) || backupCreatedAt > nowMs ||
       (Number.isFinite(approvalTime) && backupCreatedAt < approvalTime)) blockers.push("verified_pre_update_backup_missing");
   const isolationChecks: Array<keyof IsolationAcceptance> = [
     "hypervisorBoundary", "candidateFilesystemRestricted", "networkDenied", "processCreationRestricted",
