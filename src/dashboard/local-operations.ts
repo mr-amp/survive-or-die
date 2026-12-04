@@ -18,7 +18,7 @@ function safeText(value: unknown, maximum = 200): string | null {
   return typeof value === "string" && value.length <= maximum ? value : null;
 }
 
-export function localOperationsPayload(dataDirectory: string) {
+export function localOperationsPayload(dataDirectory: string, now = new Date()) {
   const supervisorDirectory = path.join(dataDirectory, "supervisor");
   const recovery = readPrivateJson(path.join(supervisorDirectory, "recovery-state.json"));
   const runtimeHealth = readPrivateJson(path.join(supervisorDirectory, "health-status.json"));
@@ -49,9 +49,11 @@ export function localOperationsPayload(dataDirectory: string) {
     : null;
   const healthVerified = backupHealth?.format === 1 && backupHealth.verified === true && backupHealth.lastStatus === "verified" &&
     archiveName !== null && typeof backupHealth.archiveSha256 === "string" && /^[a-f0-9]{64}$/.test(backupHealth.archiveSha256);
-  const healthState = runtimeHealth?.format === 1 && ["healthy", "critical_disk_space", "owner_stop", "unresponsive_process", "exited"].includes(String(runtimeHealth.state))
+  const healthUpdatedAt = Date.parse(String(runtimeHealth?.updatedAtUtc ?? ""));
+  const healthFresh = runtimeHealth?.format === 1 && Number.isFinite(healthUpdatedAt) && healthUpdatedAt <= now.getTime() && now.getTime() - healthUpdatedAt <= 90_000;
+  const healthState = healthFresh && ["healthy", "critical_disk_space", "owner_stop", "unresponsive_process", "exited"].includes(String(runtimeHealth?.state))
     ? String(runtimeHealth.state)
-    : "unknown";
+    : runtimeHealth?.format === 1 ? "stale" : "unknown";
   const updateBlockers = Array.isArray(updateState?.blockers)
     ? updateState.blockers.filter((item): item is string => typeof item === "string" && /^[a-z0-9_]{1,80}$/.test(item)).slice(0, 20)
     : ["update_state_unavailable"];
@@ -66,18 +68,19 @@ export function localOperationsPayload(dataDirectory: string) {
     },
     runtimeHealth: {
       state: healthState,
-      processAlive: runtimeHealth?.format === 1 && runtimeHealth.processAlive === true,
-      dashboardResponsive: runtimeHealth?.format === 1 && runtimeHealth.dashboardResponsive === true,
-      ollamaAvailable: runtimeHealth?.format === 1 && runtimeHealth.ollamaAvailable === true,
-      lowDisk: runtimeHealth?.format === 1 && runtimeHealth.lowDisk === true,
-      criticalDisk: runtimeHealth?.format === 1 && runtimeHealth.criticalDisk === true,
-      availableDiskBytes: runtimeHealth?.format === 1 && typeof runtimeHealth.availableDiskBytes === "string" && /^\d{1,20}$/.test(runtimeHealth.availableDiskBytes)
+      stale: runtimeHealth?.format === 1 && !healthFresh,
+      processAlive: healthFresh && runtimeHealth?.processAlive === true,
+      dashboardResponsive: healthFresh && runtimeHealth?.dashboardResponsive === true,
+      ollamaAvailable: healthFresh && runtimeHealth?.ollamaAvailable === true,
+      lowDisk: healthFresh && runtimeHealth?.lowDisk === true,
+      criticalDisk: healthFresh && runtimeHealth?.criticalDisk === true,
+      availableDiskBytes: healthFresh && typeof runtimeHealth?.availableDiskBytes === "string" && /^\d{1,20}$/.test(runtimeHealth.availableDiskBytes)
         ? runtimeHealth.availableDiskBytes
         : null,
-      availableMemoryBytes: runtimeHealth?.format === 1 && typeof runtimeHealth.availableMemoryBytes === "number" && Number.isSafeInteger(runtimeHealth.availableMemoryBytes) && runtimeHealth.availableMemoryBytes >= 0
+      availableMemoryBytes: healthFresh && typeof runtimeHealth?.availableMemoryBytes === "number" && Number.isSafeInteger(runtimeHealth.availableMemoryBytes) && runtimeHealth.availableMemoryBytes >= 0
         ? runtimeHealth.availableMemoryBytes
         : null,
-      memoryPressure: runtimeHealth?.format === 1 && runtimeHealth.memoryPressure === true,
+      memoryPressure: healthFresh && runtimeHealth?.memoryPressure === true,
       updatedAtUtc: safeText(runtimeHealth?.updatedAtUtc, 40),
     },
     update: {

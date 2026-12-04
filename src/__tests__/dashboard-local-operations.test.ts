@@ -69,9 +69,26 @@ describe("local dashboard operations status", () => {
       blockers: ["trusted_activation_executor_not_installed", "unsafe blocker text !"],
     }));
 
-    const payload = localOperationsPayload(directory);
+    const payload = localOperationsPayload(directory, new Date("2026-12-04T12:00:30.000Z"));
     expect(payload.runtimeHealth).toMatchObject({ state: "healthy", processAlive: true, dashboardResponsive: true, ollamaAvailable: false });
     expect(payload.update).toMatchObject({ status: "disabled", activationAllowed: false, candidateExecutionEnabled: false, backupVerified: false });
     expect(payload.update.blockers).toEqual(["trusted_activation_executor_not_installed"]);
+  });
+
+  it("fails closed when the supervisor health record is stale or future-dated", () => {
+    const directory = fixture();
+    fs.mkdirSync(path.join(directory, "supervisor"));
+    const file = path.join(directory, "supervisor", "health-status.json");
+    fs.writeFileSync(file, JSON.stringify({
+      format: 1, state: "healthy", processAlive: true, dashboardResponsive: true, ollamaAvailable: true,
+      availableDiskBytes: "123456", updatedAtUtc: "2026-12-04T11:58:00.000Z",
+    }));
+    const stale = localOperationsPayload(directory, new Date("2026-12-04T12:00:00.000Z"));
+    expect(stale.runtimeHealth).toMatchObject({ state: "stale", stale: true, processAlive: false, dashboardResponsive: false });
+    expect(stale.runtimeHealth.availableDiskBytes).toBeNull();
+
+    fs.writeFileSync(file, JSON.stringify({ format: 1, state: "healthy", processAlive: true, updatedAtUtc: "2026-12-04T12:01:00.000Z" }));
+    const future = localOperationsPayload(directory, new Date("2026-12-04T12:00:00.000Z"));
+    expect(future.runtimeHealth.state).toBe("stale");
   });
 });
