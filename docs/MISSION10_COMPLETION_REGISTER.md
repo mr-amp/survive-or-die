@@ -61,6 +61,10 @@ Ten equal-weight items: prerequisites/install, local model profiles, local-only 
 
 Mission 20 added continuous process/disk/memory/Ollama monitoring, Windows supervisor failure tests, a Hyper-V isolation design, fail-closed update-readiness checks and stale-health reporting. Hosted run `47338535384` passed on commit `50cd15fc6067c0d2bc8152ea55141656d2892a0d`; the complete run `47340159550` also passed on latest code commit `45f40c93a951e5121780726a8f2b923833815190`. No existing row moved to fully implemented: the monitor still needs target-device acceptance; the Hyper-V runner and trusted guest bootstrap are not implemented; and there is no update activation or automatic rollback executor. Scores and denominators therefore remain unchanged.
 
+### Mission 24 — fail closed on health-monitor failures (4 December 2026)
+
+The continuous Windows monitor now terminates the managed application if a health sensor, owner-stop check, or protected health-status write fails. It confirms child exit using bounded waits and retries termination before reporting success; if exit is still unconfirmed, the status remains `processAlive: true` and the failure is explicit. Added disk-sensor and unsafe-status-path regressions passed locally, along with TypeScript, production build, JavaScript syntax, and whitespace checks. Hosted CI for this change is pending. This closes a monitor failure-handling gap but does not prove target laptop operation or move any scored requirement. Candidate execution and update activation remain disabled.
+
 ### Mission 23 — unsigned isolation claims remain blocked (4 December 2026)
 
 The Hyper-V assessor previously marked an “attestation present” check green when a report contained any valid-looking SHA-256 digest, although it did not verify a signature or reviewer identity. The check now remains false until a trusted verifier and pinned reviewer key exist. Tests cover both a valid-shaped digest and no digest. This removes a misleading positive diagnostic; it does not add an isolation capability or change any completion score. Candidate execution remains disabled.

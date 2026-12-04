@@ -22,6 +22,20 @@ async function terminateProcessTree(child) {
   child.kill();
 }
 
+function waitForChildClose(child, timeoutMs) {
+  return new Promise(resolveWait => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolveWait({ code: child.exitCode ?? 1, signal: child.signalCode ?? null });
+      return;
+    }
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    function finish(value) { clearTimeout(timer); child.off('close', onClose); resolveWait(value); }
+    function onClose(code, signal) { finish({ code: Number.isInteger(code) ? code : 1, signal: signal ?? null }); }
+    child.once('close', onClose);
+    if (child.exitCode !== null || child.signalCode !== null) onClose(child.exitCode, child.signalCode);
+  });
+}
+
 function safeFile(file) {
   try {
     const stat = lstatSync(file);
@@ -109,85 +123,110 @@ export async function supervise({ executable, args, dataDirectory, pollMs = 30_0
   let processAlive = true;
   closed.then(() => { processAlive = false; }).catch(() => { processAlive = false; });
   const startedAt = new Date().toISOString();
+  let monitorFailure = null;
   while (processAlive) {
-    const freeBytes = diskCheck(data);
-    let ownerStopped = false;
-    try { const stop = lstatSync(resolve(data, 'STOP')); ownerStopped = stop.isFile() && !stop.isSymbolicLink(); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-    const [dashboard, ollama] = await Promise.all([
-      dashboardProbe(dashboardUrl, 1800, [200, 401]),
-      ollamaProbe(ollamaUrl, 1800, [200]),
-    ]);
-    const memory = memoryCheck();
-    const memoryPressure = !Number.isSafeInteger(memory.freeBytes) || memory.freeBytes < WARNING_FREE_MEMORY_BYTES;
-    if (dashboard !== lastDashboard) {
-      emitLine('health', dashboard ? 'Dashboard endpoint is responsive.' : 'Dashboard endpoint is not responding.');
-      lastDashboard = dashboard;
-    }
-    if (dashboard) dashboardUnhealthySince = null;
-    else if (!dashboardUnhealthySince) dashboardUnhealthySince = clock();
-    if (ollama !== lastOllama) {
-      emitLine('health', ollama ? 'Local Ollama endpoint is available.' : 'Local Ollama endpoint is unavailable; inference may fail until it recovers.');
-      lastOllama = ollama;
-    }
-    if (memoryPressure !== lastMemoryPressure) {
-      if (memoryPressure) emitLine('health', `Low system memory warning: ${memory.freeBytes} bytes are available.`);
-      lastMemoryPressure = memoryPressure;
-    }
-    if (freeBytes < WARNING_FREE_BYTES) emitLine('health', `Low disk warning: ${freeBytes} bytes are available.`);
-    if (freeBytes < MIN_FREE_BYTES) fatalReason = 'critical_disk_space';
-    if (ownerStopped) { stoppedByOwner = true; fatalReason = 'owner_stop'; }
-    if (dashboardUnhealthySince && clock() - dashboardUnhealthySince >= unresponsiveMs) fatalReason = 'unresponsive_process';
-    writeStatus(statusFile, {
-      format: 1, updatedAtUtc: new Date().toISOString(), startedAtUtc: startedAt,
-      processId: child.pid ?? null, processAlive, dashboardResponsive: dashboard,
-      ollamaAvailable: ollama, availableDiskBytes: freeBytes.toString(),
-      availableMemoryBytes: memory.freeBytes, totalMemoryBytes: memory.totalBytes, memoryPressure,
-      lowDisk: freeBytes < WARNING_FREE_BYTES, criticalDisk: freeBytes < MIN_FREE_BYTES,
-      ownerStop: stoppedByOwner, state: fatalReason ?? 'healthy', candidateExecutionEnabled: false,
-    });
-    if (fatalReason) {
-      await terminate(child);
+    try {
+      const freeBytes = diskCheck(data);
+      let ownerStopped = false;
+      try { const stop = lstatSync(resolve(data, 'STOP')); ownerStopped = stop.isFile() && !stop.isSymbolicLink(); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const [dashboard, ollama] = await Promise.all([
+        dashboardProbe(dashboardUrl, 1800, [200, 401]),
+        ollamaProbe(ollamaUrl, 1800, [200]),
+      ]);
+      const memory = memoryCheck();
+      const memoryPressure = !Number.isSafeInteger(memory.freeBytes) || memory.freeBytes < WARNING_FREE_MEMORY_BYTES;
+      if (dashboard !== lastDashboard) {
+        emitLine('health', dashboard ? 'Dashboard endpoint is responsive.' : 'Dashboard endpoint is not responding.');
+        lastDashboard = dashboard;
+      }
+      if (dashboard) dashboardUnhealthySince = null;
+      else if (!dashboardUnhealthySince) dashboardUnhealthySince = clock();
+      if (ollama !== lastOllama) {
+        emitLine('health', ollama ? 'Local Ollama endpoint is available.' : 'Local Ollama endpoint is unavailable; inference may fail until it recovers.');
+        lastOllama = ollama;
+      }
+      if (memoryPressure !== lastMemoryPressure) {
+        if (memoryPressure) emitLine('health', `Low system memory warning: ${memory.freeBytes} bytes are available.`);
+        lastMemoryPressure = memoryPressure;
+      }
+      if (freeBytes < WARNING_FREE_BYTES) emitLine('health', `Low disk warning: ${freeBytes} bytes are available.`);
+      if (freeBytes < MIN_FREE_BYTES) fatalReason = 'critical_disk_space';
+      if (ownerStopped) { stoppedByOwner = true; fatalReason = 'owner_stop'; }
+      if (dashboardUnhealthySince && clock() - dashboardUnhealthySince >= unresponsiveMs) fatalReason = 'unresponsive_process';
+      writeStatus(statusFile, {
+        format: 1, updatedAtUtc: new Date().toISOString(), startedAtUtc: startedAt,
+        processId: child.pid ?? null, processAlive, dashboardResponsive: dashboard,
+        ollamaAvailable: ollama, availableDiskBytes: freeBytes.toString(),
+        availableMemoryBytes: memory.freeBytes, totalMemoryBytes: memory.totalBytes, memoryPressure,
+        lowDisk: freeBytes < WARNING_FREE_BYTES, criticalDisk: freeBytes < MIN_FREE_BYTES,
+        ownerStop: stoppedByOwner, state: fatalReason ?? 'healthy', candidateExecutionEnabled: false,
+      });
+      if (fatalReason) {
+        await terminate(child);
+        break;
+      }
+      await new Promise(resolveWait => {
+        const timer = setTimeout(finish, pollMs);
+        function finish() { clearTimeout(timer); child.off('close', finish); resolveWait(); }
+        child.once('close', finish);
+      });
+    } catch (error) {
+      monitorFailure = error instanceof Error ? error.message.slice(0, 500) : 'Unknown health monitor failure';
+      fatalReason = 'health_monitor_failure';
+      emitLine('health', `Health monitoring failed; terminating the managed application process. ${monitorFailure}`);
+      try { await terminate(child); } catch { child.kill(); }
       break;
     }
-    await new Promise(resolveWait => {
-      const timer = setTimeout(finish, pollMs);
-      function finish() { clearTimeout(timer); child.off('close', finish); resolveWait(); }
-      child.once('close', finish);
-    });
   }
   if (fatalReason) {
-    const exitResult = await new Promise(resolveWait => {
-      const timer = setTimeout(() => finish(null), 5_000);
-      function finish(value) { clearTimeout(timer); child.off('close', onClose); resolveWait(value); }
-      function onClose(code, signal) { finish({ code: Number.isInteger(code) ? code : 1, signal: signal ?? null }); }
-      child.once('close', onClose);
-      if (child.exitCode !== null || child.signalCode !== null) onClose(child.exitCode, child.signalCode);
-    });
-    if (!exitResult) await terminate(child);
-    const finalMemory = memoryCheck();
-    writeStatus(statusFile, {
+    let exitResult = await waitForChildClose(child, 5_000);
+    if (!exitResult) {
+      try { await terminate(child); } catch { /* use the direct-child fallback below */ }
+      child.kill();
+      exitResult = await waitForChildClose(child, 5_000);
+    }
+    const processStopped = exitResult !== null || child.exitCode !== null || child.signalCode !== null;
+    if (!processStopped) {
+      fatalReason = 'process_termination_failed';
+      emitLine('health', 'The managed process did not confirm termination after two bounded stop attempts.');
+    }
+    let finalMemory = { freeBytes: 0, totalBytes: 0 };
+    try { finalMemory = memoryCheck(); } catch { /* retain fail-closed telemetry defaults */ }
+    let finalDiskBytes = null;
+    try { finalDiskBytes = diskCheck(data).toString(); } catch { /* preserve termination even if the disk sensor stays unavailable */ }
+    try { writeStatus(statusFile, {
       format: 1, updatedAtUtc: new Date().toISOString(), startedAtUtc: startedAt,
-      processId: child.pid ?? null, processAlive: false, dashboardResponsive: lastDashboard,
-      ollamaAvailable: lastOllama, availableDiskBytes: diskCheck(data).toString(),
+      processId: child.pid ?? null, processAlive: !processStopped, dashboardResponsive: lastDashboard,
+      ollamaAvailable: lastOllama, availableDiskBytes: finalDiskBytes,
       availableMemoryBytes: finalMemory.freeBytes, totalMemoryBytes: finalMemory.totalBytes,
       memoryPressure: finalMemory.freeBytes < WARNING_FREE_MEMORY_BYTES,
       lowDisk: false, criticalDisk: fatalReason === 'critical_disk_space',
-      ownerStop: stoppedByOwner, state: fatalReason, candidateExecutionEnabled: false,
-    });
-    return { code: stoppedByOwner ? 0 : 75, signal: null, stopped: stoppedByOwner, fatalReason };
+      ownerStop: stoppedByOwner, state: fatalReason, monitorError: monitorFailure,
+      candidateExecutionEnabled: false,
+    }); } catch (error) {
+      const message = error instanceof Error ? error.message.slice(0, 500) : 'unknown status write failure';
+      emitLine('health', `The managed process was stopped, but final health status could not be persisted: ${message}`);
+    }
+    return { code: stoppedByOwner && processStopped ? 0 : 75, signal: null, stopped: stoppedByOwner, fatalReason, processStopped };
   }
   const result = await closed;
-  const finalMemory = memoryCheck();
-  writeStatus(statusFile, {
+  let finalMemory = { freeBytes: 0, totalBytes: 0 };
+  try { finalMemory = memoryCheck(); } catch { /* the child has already exited */ }
+  let finalDiskBytes = null;
+  try { finalDiskBytes = diskCheck(data).toString(); } catch { /* the child has already exited */ }
+  try { writeStatus(statusFile, {
     format: 1, updatedAtUtc: new Date().toISOString(), startedAtUtc: startedAt,
     processId: child.pid ?? null, processAlive: false, dashboardResponsive: lastDashboard,
-    ollamaAvailable: lastOllama, availableDiskBytes: diskCheck(data).toString(),
+    ollamaAvailable: lastOllama, availableDiskBytes: finalDiskBytes,
     availableMemoryBytes: finalMemory.freeBytes, totalMemoryBytes: finalMemory.totalBytes,
     memoryPressure: finalMemory.freeBytes < WARNING_FREE_MEMORY_BYTES,
     lowDisk: false, criticalDisk: false, ownerStop: false, state: 'exited',
     exitCode: result.code, candidateExecutionEnabled: false,
-  });
+  }); } catch (error) {
+    const message = error instanceof Error ? error.message.slice(0, 500) : 'unknown status write failure';
+    emitLine('health', `Application exited, but final health status could not be persisted: ${message}`);
+  }
   return result;
 }
 

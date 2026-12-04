@@ -2,6 +2,12 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 24 — terminate the managed app when health monitoring fails (4 December 2026)
+
+- Health sampling and health-record writes now fail closed. If disk, memory, stop-marker, probe, or status-file handling throws while the app is running, the monitor requests process-tree termination and uses a direct-child fallback. It reports a health-monitor failure instead of exiting silently and leaving the child unmanaged.
+- Fatal shutdown confirms child exit with bounded waits and a second termination attempt. The final status reports `processAlive: true` and `process_termination_failed` if the child does not confirm exit; it no longer claims success just because a termination request was sent. Failure to write the final status is logged while preserving the shutdown result.
+- Added regressions for disk-sensor failure and an unsafe health-status path. Focused Windows monitor tests (8), TypeScript, production build, JavaScript syntax, and `git diff --check` passed locally. The bounded offline suite passed all 14 groups across 79 test files on this checkout. Hosted validation of this exact change is pending.
+
 ## Mission 23 — fail closed on unsigned isolation claims (4 December 2026)
 
 - On verified development checkpoint `3294f5ce54a2eea973330e11290a2ad5a8007cc6`, tightened the Hyper-V isolation assessor: a report-supplied SHA-256 is explicitly untrusted metadata and can no longer make the independent-validation check pass. That check remains false until a trusted signature verifier and pinned reviewer identity are actually implemented and exercised. Candidate execution and update activation remain disabled.

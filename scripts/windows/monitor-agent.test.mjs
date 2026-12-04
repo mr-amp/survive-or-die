@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -86,6 +86,41 @@ describe('Windows process health monitor contract', () => {
     });
     assert.equal(result.code, 75);
     assert.equal(result.fatalReason, 'unresponsive_process');
+  });
+
+  it('terminates the managed app when a continuous health sensor fails', async () => {
+    const f = fixture();
+    writeFileSync(f.script, 'setInterval(() => {}, 1000);');
+    const result = await supervise({
+      executable: process.execPath, args: [f.script], dataDirectory: f.data,
+      dashboardProbe: async () => true, ollamaProbe: async () => true,
+      diskCheck: () => { throw new Error('simulated disk sensor failure'); },
+    });
+    const status = JSON.parse(readFileSync(path.join(f.data, 'supervisor', 'health-status.json'), 'utf8'));
+    assert.equal(result.code, 75);
+    assert.equal(result.fatalReason, 'health_monitor_failure');
+    assert.equal(result.processStopped, true);
+    assert.equal(status.state, 'health_monitor_failure');
+    assert.match(status.monitorError, /simulated disk sensor failure/);
+    assert.equal(status.processAlive, false);
+  });
+
+  it('stops the managed app when protected health status cannot be written', async () => {
+    const f = fixture();
+    writeFileSync(f.script, 'setInterval(() => {}, 1000);');
+    mkdirSync(path.join(f.data, 'supervisor'), { recursive: true });
+    mkdirSync(path.join(f.data, 'supervisor', 'health-status.json'));
+    let child;
+    const result = await supervise({
+      executable: process.execPath, args: [f.script], dataDirectory: f.data,
+      dashboardProbe: async () => true, ollamaProbe: async () => true,
+      diskCheck: () => 2n * 1024n ** 3n,
+      runProcess: (executable, args, options) => (child = spawn(executable, args, options)),
+    });
+    assert.equal(result.code, 75);
+    assert.equal(result.fatalReason, 'health_monitor_failure');
+    assert.equal(result.processStopped, true);
+    assert.ok(child.exitCode !== null || child.signalCode !== null);
   });
 
   it('rejects unsafe health-file types and invalid polling intervals', async () => {
