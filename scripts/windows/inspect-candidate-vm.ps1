@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = "Stop"
 $dataDir = Join-Path $env:USERPROFILE ".automaton"
 $isolationRoot = Join-Path $dataDir "isolation"
-$reportPath = Join-Path $dataDir "logs\self-mod-isolation-readiness.json"
+$reportPath = Join-Path $dataDir "logs\candidate-vm-isolation-readiness.json"
 $blockers = [System.Collections.Generic.List[string]]::new()
 $checks = [System.Collections.Generic.List[object]]::new()
 $vm = $null
@@ -35,16 +35,18 @@ function Add-Check([string]$Name, [bool]$Passed) {
 function Test-ContainedPath([string]$Root, [string]$Candidate) {
   if ([string]::IsNullOrWhiteSpace($Root) -or [string]::IsNullOrWhiteSpace($Candidate)) { return $false }
   try {
-    $fullRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    $rootWithoutSeparator = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $fullRoot = $rootWithoutSeparator + [System.IO.Path]::DirectorySeparatorChar
     $fullCandidate = [System.IO.Path]::GetFullPath($Candidate)
     if (-not $fullCandidate.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) { return $false }
     $cursor = $fullCandidate
-    while ($cursor -and $cursor.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    while ($cursor) {
       if (Test-Path -LiteralPath $cursor) {
         $item = Get-Item -Force -LiteralPath $cursor
         if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
       }
-      if ([string]::Equals($cursor.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar), $fullRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) { break }
+      if ([string]::Equals($cursor.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar), $rootWithoutSeparator, [StringComparison]::OrdinalIgnoreCase)) { break }
+      if (-not $cursor.StartsWith($fullRoot, [StringComparison]::OrdinalIgnoreCase)) { return $false }
       $cursor = [System.IO.Path]::GetDirectoryName($cursor)
     }
     return $true

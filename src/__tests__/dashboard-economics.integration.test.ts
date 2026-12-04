@@ -70,6 +70,10 @@ describe("authenticated dashboard business workflow", () => {
         detectedAt: "2026-11-25T00:00:00.000Z", operatingSystem: "Windows", edition: "Professional",
         readyForOwnerReview: true, candidateExecutionEnabled: true, blockers: [],
       }));
+      writeFileSync(join(logsPath, "candidate-vm-isolation-readiness.json"), JSON.stringify({
+        status: "blocked", vmName: "SOD-Candidate-fixture", checks: [{ check: "no_virtual_network_adapters", passed: true }],
+        candidateExecutionEnabled: true, activationEnabled: true,
+      }));
       const opportunity = createBusinessOpportunity(db.raw, {
         title: "Review workflow", customerSegment: "Local shops", customerProblem: "Rework",
         valueProposition: "Better tracking", evidenceSummary: "Hypothesis", forecastDays: 30,
@@ -214,6 +218,8 @@ describe("authenticated dashboard business workflow", () => {
       expect(await isolationResponse.json()).toMatchObject({
         executionEnabled: false,
         report: { operatingSystem: "Windows", readyForOwnerReview: true, candidateExecutionEnabled: false },
+        candidateVm: { status: "blocked", candidateExecutionEnabled: false, activationEnabled: false,
+          checks: [{ check: "no_virtual_network_adapters", passed: true }] },
       });
       const unauthorizedPreparation = await fetch(`${selfImprovementsPath}/${selfChange.id}/prepare-workspace`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
