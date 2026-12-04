@@ -23,6 +23,7 @@ export function localOperationsPayload(dataDirectory: string, now = new Date()) 
   const recovery = readPrivateJson(path.join(supervisorDirectory, "recovery-state.json"));
   const runtimeHealth = readPrivateJson(path.join(supervisorDirectory, "health-status.json"));
   const updateState = readPrivateJson(path.join(dataDirectory, "update-state.json"));
+  const preUpdateBackupState = readPrivateJson(path.join(dataDirectory, "update-prebackup-status.json"));
   const backupSchedule = readPrivateJson(path.join(dataDirectory, "backup-schedule.json"));
   const backupHealth = readPrivateJson(path.join(dataDirectory, "backup-health.json"));
   let ownerStop = false;
@@ -57,6 +58,17 @@ export function localOperationsPayload(dataDirectory: string, now = new Date()) 
   const updateBlockers = Array.isArray(updateState?.blockers)
     ? updateState.blockers.filter((item): item is string => typeof item === "string" && /^[a-z0-9_]{1,80}$/.test(item)).slice(0, 20)
     : ["update_state_unavailable"];
+  const preUpdateArchiveNameValue = safeText(preUpdateBackupState?.archiveName, 180);
+  const preUpdateArchiveName = preUpdateArchiveNameValue && path.basename(preUpdateArchiveNameValue) === preUpdateArchiveNameValue && preUpdateArchiveNameValue.endsWith(".sodbackup")
+    ? preUpdateArchiveNameValue
+    : null;
+  const preUpdateTimestamp = typeof preUpdateBackupState?.createdAtUtc === "string" ? Date.parse(preUpdateBackupState.createdAtUtc) : Number.NaN;
+  const preUpdateBackupVerified = preUpdateBackupState?.format === 1 && preUpdateBackupState.verified === true &&
+    preUpdateArchiveName !== null && typeof preUpdateBackupState.candidateId === "string" &&
+    /^[0-9A-HJKMNP-TV-Z]{26}$/i.test(preUpdateBackupState.candidateId) &&
+    typeof preUpdateBackupState.baselineVersion === "string" && preUpdateBackupState.baselineVersion.length > 0 && preUpdateBackupState.baselineVersion.length <= 120 &&
+    typeof preUpdateBackupState.archiveSha256 === "string" && /^[a-f0-9]{64}$/.test(preUpdateBackupState.archiveSha256) &&
+    Number.isFinite(preUpdateTimestamp) && preUpdateTimestamp <= now.getTime() && preUpdateTimestamp >= 0;
 
   return {
     supervisor: {
@@ -93,7 +105,15 @@ export function localOperationsPayload(dataDirectory: string, now = new Date()) 
       activationAllowed: false,
       candidateExecutionEnabled: false,
       approvalExpiresAt: safeText(updateState?.approvalExpiresAt, 40),
-      backupVerified: false,
+      backupVerified: preUpdateBackupVerified && preUpdateBackupState?.candidateId === updateState?.candidateId &&
+        preUpdateBackupState?.baselineVersion === updateState?.baselineVersion,
+      preUpdateBackup: preUpdateBackupVerified ? {
+        candidateId: preUpdateBackupState.candidateId,
+        baselineVersion: preUpdateBackupState.baselineVersion,
+        archiveName: preUpdateArchiveName,
+        archiveSha256: preUpdateBackupState.archiveSha256,
+        createdAtUtc: preUpdateBackupState.createdAtUtc,
+      } : null,
       blockers: updateBlockers,
     },
     backup: {

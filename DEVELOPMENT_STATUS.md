@@ -2,11 +2,18 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 27 — candidate-bound encrypted pre-update backup (4 December 2026)
+
+- Added a `preupdate` action to the existing Windows backup manager. It requires a canonical candidate ULID and bounded baseline version, takes an online SQLite snapshot using the existing DPAPI-protected encryption flow, verifies the encrypted archive, records its SHA-256 and an exact candidate/baseline receipt, and stores it outside the normal scheduled retention directory. It refuses duplicate candidates, symlinked health records and interrupted partial archives; it never overwrites or prunes update backups.
+- The dashboard now shows the receipt only as verified for update readiness when candidate ID and baseline both match. A mismatch fails the backup gate. The dashboard does not reverify the encrypted archive; this remains a record from the backup helper, not an independent attestation or permission to activate.
+- Disposable Windows acceptance now covers real archive creation/verification, candidate receipt and digest, duplicate-request rejection, and preservation from scheduled retention. Linux frozen install, typecheck, build, all 14 offline groups across 79 files, focused dashboard/update/approval tests, 124 security-filter tests, 38 financial-filter tests, both dependency audits and `git diff --check` passed. The PowerShell/DPAPI end-to-end test still awaits hosted Windows CI.
+- No completion score changes: the helper is not yet invoked by an update transaction, and version switching and automatic rollback are still absent.
+
 ## Mission 26 — durable exact-candidate update approval (4 December 2026)
 
 - Update review now uses the existing persistent owner-approval ledger. A request is created only for an intact candidate with canonical digests, successful compatibility and validation, and a valid preparation timestamp. Its action parameters bind candidate ID, package digest, manifest digest and baseline version; the existing ledger records owner approval, rejection, expiry and revocation.
 - A conversion helper accepts only the matching approved/revoked ledger record and produces update-readiness evidence. Candidate tampering or unrelated approval records are rejected. Approval remains audit evidence only: the activation executor constant remains false, and update readiness remains blocked on isolation and executor requirements.
-- New exact-binding, tampering, database-digest, candidate-validation, and revocation tests passed with the owner-approval store suite (14 tests total). The complete offline suite passed all 14 groups across 79 files (1,725 tests) with no failed or timed-out groups; TypeScript, production build, the 124-test security filter, the 38-test financial filter, both dependency audits, and `git diff --check` passed. This batch still needs hosted CI.
+- New exact-binding, tampering, database-digest, candidate-validation, and revocation tests passed with the owner-approval store suite (14 tests total). The complete offline suite passed all 14 groups across 79 files (1,725 tests) with no failed or timed-out groups; TypeScript, production build, the 124-test security filter, the 38-test financial filter, both dependency audits, and `git diff --check` passed. Hosted run `47406746855` passed the exact source checkpoint `5d025d724a0de078946afbc1434325ee39cc42c6` on Node 20/22 and Windows Server 2025, including Windows supervisor and backup tests. This verifies hosted Windows, not the ProBook.
 - No completion scores change: the persistent approval evidence closes a subcomponent but the activation/rollback workflow remains incomplete.
 
 ## Mission 24 — terminate the managed app when health monitoring fails (4 December 2026)

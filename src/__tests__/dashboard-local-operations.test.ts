@@ -95,6 +95,33 @@ describe("local dashboard operations status", () => {
     }
   });
 
+  it("marks a pre-update backup verified only for its exact candidate and baseline", () => {
+    const directory = fixture();
+    fs.mkdirSync(path.join(directory, "supervisor"));
+    const candidateId = "01KBF5A7W1E3H5J7M9N2P4Q6RS";
+    const archiveName = `pre-update-${candidateId}.sodbackup`;
+    fs.writeFileSync(path.join(directory, "update-state.json"), JSON.stringify({
+      format: 1, candidateId, baselineVersion: "base-1", blockers: [],
+    }));
+    fs.writeFileSync(path.join(directory, "update-prebackup-status.json"), JSON.stringify({
+      format: 1, candidateId, baselineVersion: "base-1", archiveName, archiveSha256: "a".repeat(64),
+      createdAtUtc: "2026-12-04T12:00:00.000Z", verified: true,
+    }));
+    const now = new Date("2026-12-04T12:00:30.000Z");
+    const matched = localOperationsPayload(directory, now);
+    expect(matched.update).toMatchObject({
+      backupVerified: true,
+      preUpdateBackup: { candidateId, baselineVersion: "base-1", archiveName, archiveSha256: "a".repeat(64) },
+    });
+
+    fs.writeFileSync(path.join(directory, "update-state.json"), JSON.stringify({
+      format: 1, candidateId, baselineVersion: "base-2", blockers: [],
+    }));
+    const staleBaseline = localOperationsPayload(directory, now);
+    expect(staleBaseline.update.backupVerified).toBe(false);
+    expect(staleBaseline.update.preUpdateBackup?.candidateId).toBe(candidateId);
+  });
+
   it("fails closed when the supervisor health record is stale or future-dated", () => {
     const directory = fixture();
     fs.mkdirSync(path.join(directory, "supervisor"));

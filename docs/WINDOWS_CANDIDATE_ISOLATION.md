@@ -39,7 +39,7 @@ Windows Job Objects expose process-count, memory, CPU-time and kill-on-close lim
 7. Start the new version under the supervisor. Require bounded local health checks for the runtime, authenticated dashboard, SQLite integrity and configured Ollama endpoint. On timeout, crash or failed health check, restore the previous version and verify the restored state before reporting recovery.
 8. Preserve an append-only update history. Do not let candidate code write to the updater, approval record, recovery image, or history.
 
-The repository currently implements only an exact-binding/update-readiness contract and dashboard visibility. It does not ship the VM runner, guest Job Object bootstrap, approval activation executor, version switcher or automatic rollback. `UPDATE_ACTIVATION_EXECUTOR_INSTALLED` is a constant `false`, and readiness always returns `activationAllowed: false`. These items must not be changed to `true` until the implementation and target-device adversarial acceptance both pass.
+The repository implements exact-candidate owner approval and a standalone Windows pre-update backup action that makes and cryptographically verifies a DPAPI-encrypted SQLite snapshot. The backup receipt is bound to the candidate and baseline and is kept outside scheduled retention. The helper is not yet called by an activation transaction. The VM runner, guest Job Object bootstrap, trusted attestation, approval activation executor, version switcher and automatic rollback are not shipped. `UPDATE_ACTIVATION_EXECUTOR_INSTALLED` is a constant `false`, and readiness always returns `activationAllowed: false`. These items must not be changed to `true` until the implementation and target-device adversarial acceptance both pass.
 
 ## Required physical acceptance
 

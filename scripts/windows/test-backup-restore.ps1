@@ -109,7 +109,28 @@ try {
   if ($health.lastStatus -ne "verified" -or $health.verified -ne $true -or $scheduledArchives.Count -ne 2) {
     throw "Scheduled backup verification or two-copy retention failed. Status=$($health.lastStatus), archives=$($scheduledArchives.Count)."
   }
-  Write-Host "Disposable Windows acceptance passed: encrypted backup, authenticated verification, tamper rejection, safe SQLite restore, interrupted-restore recovery and verified scheduled retention."
+
+  $candidateId = "01KBF5A7W1E3H5J7M9N2P4Q6RS"
+  & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $scheduleScript -Action preupdate -CandidateId $candidateId -BaselineVersion "acceptance-baseline-1"
+  if ($LASTEXITCODE -ne 0) { throw "Pre-update backup failed with exit code $LASTEXITCODE." }
+  $preUpdateDirectory = Join-Path $scheduledDirectory "pre-update"
+  $preUpdateArchive = Join-Path $preUpdateDirectory ("pre-update-" + $candidateId + ".sodbackup")
+  $receiptPath = Join-Path $preUpdateDirectory ($candidateId + ".json")
+  $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+  if ($receipt.format -ne 1 -or $receipt.candidateId -ne $candidateId -or $receipt.baselineVersion -ne "acceptance-baseline-1" -or
+      $receipt.verified -ne $true -or $receipt.archiveSha256 -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $preUpdateArchive).Hash.ToLowerInvariant()) {
+    throw "Candidate-bound pre-update backup receipt is invalid or failed integrity verification."
+  }
+  Invoke-BackupScript @("-Action", "verify", "-BackupPath", $preUpdateArchive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
+  & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $scheduleScript -Action preupdate -CandidateId $candidateId -BaselineVersion "acceptance-baseline-1"
+  if ($LASTEXITCODE -eq 0) { throw "Duplicate pre-update backup unexpectedly overwrote a candidate-bound recovery archive." }
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $preUpdateArchive).Hash.ToLowerInvariant() -ne $receipt.archiveSha256) {
+    throw "Duplicate pre-update request changed the existing recovery archive."
+  }
+  if (@(Get-ChildItem -LiteralPath $scheduledDirectory -Filter "*.sodbackup" -File).Count -ne 2) {
+    throw "Scheduled retention unexpectedly traversed or pruned candidate-bound pre-update archives."
+  }
+  Write-Host "Disposable Windows acceptance passed: encrypted backup, authenticated verification, tamper rejection, safe SQLite restore, interrupted-restore recovery, verified scheduled retention and candidate-bound pre-update backup."
 } finally {
   $env:USERPROFILE = $originalProfile
   $env:TEMP = $originalTemp

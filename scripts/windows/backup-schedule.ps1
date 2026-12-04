@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet("configure", "run", "remove")]
+  [ValidateSet("configure", "run", "remove", "preupdate")]
   [string]$Action,
   [ValidateSet("daily", "weekly")]
   [string]$Frequency = "daily",
@@ -9,7 +9,9 @@ param(
   [string]$At = "03:00",
   [ValidateRange(2, 90)]
   [int]$RetentionCount = 7,
-  [string]$BackupDirectory = (Join-Path $env:USERPROFILE "SurviveOrDieBackups")
+  [string]$BackupDirectory = (Join-Path $env:USERPROFILE "SurviveOrDieBackups"),
+  [string]$CandidateId,
+  [string]$BaselineVersion
 )
 
 $ErrorActionPreference = "Stop"
@@ -119,6 +121,13 @@ if ($Action -eq "configure") {
   exit 0
 }
 
+if ($Action -eq "preupdate") {
+  if ($CandidateId -notmatch '^[0-9A-HJKMNP-TV-Z]{26}$') { throw "Pre-update backup requires a canonical candidate ULID." }
+  if ([string]::IsNullOrWhiteSpace($BaselineVersion) -or $BaselineVersion.Length -gt 120 -or $BaselineVersion -match '[\x00-\x1f]') {
+    throw "Pre-update backup requires a bounded, non-empty baseline version without control characters."
+  }
+}
+
 if (-not (Test-Path -LiteralPath $SchedulePath -PathType Leaf) -or -not (Test-Path -LiteralPath $PassphrasePath -PathType Leaf)) {
   throw "Backup schedule or DPAPI passphrase is missing. Run scripts/windows/backup-schedule.ps1 -Action configure first."
 }
@@ -144,6 +153,58 @@ if ($drive.DriveType -eq [System.IO.DriveType]::Network) { throw "Scheduled back
 $minimumFree = [int64](512MB + 2 * (Get-Item -LiteralPath $databasePath).Length)
 if ($drive.AvailableFreeSpace -lt $minimumFree) { throw "Insufficient free space for a safe backup snapshot and staging copy. Required about $minimumFree bytes." }
 $null = New-Item -ItemType Directory -Force -Path $directory, $DataDir
+
+if ($Action -eq "preupdate") {
+  $preUpdateDirectory = Join-Path $directory "pre-update"
+  if (Test-Path -LiteralPath $preUpdateDirectory) {
+    $existingDirectory = Get-Item -Force -LiteralPath $preUpdateDirectory
+    if (-not $existingDirectory.PSIsContainer -or ($existingDirectory.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+      throw "Pre-update backup directory is not a regular local directory; no backup was written."
+    }
+  } else { $null = New-Item -ItemType Directory -Path $preUpdateDirectory }
+  $archivePath = Join-Path $preUpdateDirectory ("pre-update-" + $CandidateId + ".sodbackup")
+  $receiptPath = Join-Path $preUpdateDirectory ($CandidateId + ".json")
+  $latestPath = Join-Path $DataDir "update-prebackup-status.json"
+  foreach ($existingPath in @($archivePath, $receiptPath)) {
+    if (Test-Path -LiteralPath $existingPath) { throw "A pre-update backup record already exists for this candidate. Existing recovery data was preserved; inspect it before retrying." }
+  }
+  $unfinished = @(Get-ChildItem -LiteralPath $preUpdateDirectory -Filter ("pre-update-" + $CandidateId + ".sodbackup.pending-*") -File -Force)
+  if ($unfinished.Count -gt 0) { throw "An interrupted pre-update backup exists for this candidate. Preserve and inspect it before any retry." }
+  if (Test-Path -LiteralPath $latestPath) {
+    $latestItem = Get-Item -Force -LiteralPath $latestPath
+    if (-not $latestItem.PSIsContainer -and ($latestItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+      throw "Pre-update health record is a reparse point; no backup was written."
+    }
+    if ($latestItem.PSIsContainer) { throw "Pre-update health record path is not a regular file; no backup was written." }
+  }
+  $pendingPath = $archivePath + ".pending-" + [guid]::NewGuid().ToString("N")
+  try {
+    Invoke-BackupAction "backup" $pendingPath
+    if (-not (Test-Archive $pendingPath)) { throw "Pre-update encrypted archive did not pass verification." }
+    $archiveHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $pendingPath).Hash.ToLowerInvariant()
+    Move-Item -LiteralPath $pendingPath -Destination $archivePath
+    $receipt = [ordered]@{
+      format = 1; candidateId = $CandidateId; baselineVersion = $BaselineVersion
+      archiveName = [System.IO.Path]::GetFileName($archivePath); archiveSha256 = $archiveHash
+      createdAtUtc = [DateTimeOffset]::UtcNow.ToString("o"); verified = $true
+    }
+    foreach ($recordPath in @($receiptPath, $latestPath)) {
+      $temporaryRecord = $recordPath + ".tmp-" + [guid]::NewGuid().ToString("N")
+      [System.IO.File]::WriteAllText($temporaryRecord, ($receipt | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+      if (Test-Path -LiteralPath $recordPath) {
+        $backupRecord = $recordPath + ".previous-" + [guid]::NewGuid().ToString("N")
+        [System.IO.File]::Replace($temporaryRecord, $recordPath, $backupRecord, $true)
+        Remove-Item -LiteralPath $backupRecord -Force
+      } else { [System.IO.File]::Move($temporaryRecord, $recordPath) }
+    }
+    Write-Host ($receipt | ConvertTo-Json -Compress)
+    exit 0
+  } catch {
+    Write-Host "Pre-update backup failed closed; any partial or verified archive was preserved for inspection. $($_.Exception.Message)"
+    throw
+  }
+}
+
 $archivePath = Join-Path $directory ("survive-or-die-" + (Get-Date -Format "yyyyMMdd-HHmmss") + "-" + [guid]::NewGuid().ToString("N") + ".sodbackup")
 $health = [ordered]@{ format = 1; lastStartedAtUtc = [DateTimeOffset]::UtcNow.ToString("o"); lastCompletedAtUtc = $null; lastStatus = "running"; archiveName = $null; archiveSha256 = $null; verified = $false; error = $null }
 Write-Health $health

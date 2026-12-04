@@ -94,6 +94,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\windows\backup-schedule.ps1 -
 ```
 
 The dashboard displays the latest local schedule and verification report read-only. Check `%USERPROFILE%\.automaton\backup-health.json` and `backup-schedule.log` after a scheduled run. Before trusting recovery, perform a manual restore acceptance test against a disposable Windows profile; a hosted build or a green backup report is not proof that the target laptop can restore.
+
+The update workflow has a separate candidate-bound pre-update backup hook in `scripts/windows/backup-schedule.ps1`. It creates an encrypted SQLite online snapshot, verifies it, and stores a SHA-256 receipt tied to the candidate ID and baseline under the configured backup directory's `pre-update` subfolder. These archives are excluded from scheduled retention and duplicate candidate requests fail closed. The application does not yet have a trusted updater that invokes this hook or activates/rolls back a version, so this is an internal software capability, not an instruction to perform a software update manually.
 ## 6. Private Android dashboard (optional)
 
 The runtime starts an authenticated dashboard on `http://127.0.0.1:41555` by default. It binds only to this computer. On the laptop, copy the owner token from `%USERPROFILE%\.automaton\dashboard-token` using a private method, then install and sign in to Tailscale on both the laptop and Android phone. In a PowerShell window on the laptop, run:
