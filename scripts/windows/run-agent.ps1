@@ -1,20 +1,41 @@
 [CmdletBinding()]
-param()
+param(
+  [switch]$TestMode,
+  [string]$TestNodePath,
+  [ValidateSet("crash-once", "crash-always", "sleep")]
+  [string]$TestScenario,
+  [string]$TestDataDirectory,
+  [ValidateRange(1, 10000)]
+  [int]$TestDelayMilliseconds = 25
+)
 
 $ErrorActionPreference = "Stop"
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $DataDir = Join-Path $env:USERPROFILE ".automaton"
+if ($TestMode) {
+  if (-not $TestNodePath -or -not $TestScenario -or -not $TestDataDirectory -or -not $env:RUNNER_TEMP) { throw "TestMode is restricted to the Windows CI harness and requires its fixed fixture, Node path and temporary data directory." }
+  $expectedNode = (Get-Command node -ErrorAction Stop).Source
+  if ([System.IO.Path]::GetFullPath($TestNodePath) -ne [System.IO.Path]::GetFullPath($expectedNode)) { throw "TestMode may use only the CI-installed Node executable." }
+  $runnerTemp = [System.IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+  $DataDir = [System.IO.Path]::GetFullPath($TestDataDirectory)
+  if (-not $DataDir.StartsWith($runnerTemp, [StringComparison]::OrdinalIgnoreCase)) { throw "TestMode data must remain inside RUNNER_TEMP." }
+  $NodePath = (Resolve-Path -LiteralPath $TestNodePath).Path
+  $NodeScript = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot ("supervisor-test-fixtures\" + $TestScenario + ".mjs"))).Path
+} else {
+  $NodePath = (Get-Command node -ErrorAction Stop).Source
+  $NodeScript = Join-Path $ProjectRoot "dist/index.js"
+}
 $LogDir = Join-Path $DataDir "logs"
 $LogFile = Join-Path $LogDir "agent.log"
 $SupervisorDir = Join-Path $DataDir "supervisor"
 $StatePath = Join-Path $SupervisorDir "recovery-state.json"
 $StopPath = Join-Path $DataDir "STOP"
-$NodePath = (Get-Command node -ErrorAction Stop).Source
-$NodeScript = Join-Path $ProjectRoot "dist/index.js"
-$RecoveryPolicy = Join-Path $PSScriptRoot "recovery-policy.mjs"
+$RecoveryDecision = Join-Path $PSScriptRoot "recovery-decision.mjs"
 $LogRotator = Join-Path $PSScriptRoot "rotate-agent-log.mjs"
 $DiskCheck = Join-Path $PSScriptRoot "check-disk-space.mjs"
+$Monitor = Join-Path $PSScriptRoot "monitor-agent.mjs"
 $MaximumFailures = 5
+$MonitorPollMilliseconds = if ($TestMode) { 250 } else { 30000 }
 
 function Write-OperationalLog([string]$Message) {
   Write-AgentLine "[$(Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')] $Message"
@@ -85,7 +106,7 @@ function Read-RecoveryState {
 function Wait-ForRestart([DateTimeOffset]$Until) {
   while ([DateTimeOffset]::UtcNow -lt $Until) {
     if (Test-OwnerStop) { return $false }
-    Start-Sleep -Seconds 1
+    Start-Sleep -Milliseconds 250
   }
   return -not (Test-OwnerStop)
 }
@@ -101,6 +122,8 @@ function Test-AgentAlreadyRunning {
 New-Item -ItemType Directory -Force -Path $LogDir, $SupervisorDir | Out-Null
 $script:CurrentLogBytes = if (Test-Path -LiteralPath $LogFile -PathType Leaf) { (Get-Item -LiteralPath $LogFile).Length } else { 0 }
 if (-not (Test-Path -LiteralPath $NodeScript -PathType Leaf)) { throw "Built application is missing. Run scripts/windows/install.ps1 first." }
+if (-not (Test-Path -LiteralPath $Monitor -PathType Leaf)) { throw "Continuous process monitor is missing. Refusing startup." }
+if (-not $TestMode -and $NodeScript -ne (Join-Path $ProjectRoot "dist/index.js")) { throw "Agent launch target is outside the trusted checkout." }
 if (Test-OwnerStop) {
   Write-OperationalLog "Owner stop control is active; no application process was started. Run scripts/windows/start-agent.ps1 to resume explicitly."
   exit 0
@@ -109,7 +132,15 @@ if (Test-OwnerStop) {
 # The task scheduler does not add its own restart loop; this named mutex makes this
 # script the single supervisor for both a scheduled and manual launch in this session.
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -replace '[^A-Za-z0-9-]', '_'
-$mutex = New-Object System.Threading.Mutex($false, "Local\SurviveOrDieAgent-$sid")
+$mutexSuffix = $sid
+if ($TestMode) {
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes($DataDir.ToLowerInvariant())
+  $sha = New-Object System.Security.Cryptography.SHA256Managed
+  try { $hashText = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace("-", "").Substring(0, 16) }
+  finally { $sha.Dispose() }
+  $mutexSuffix += "-test-" + $hashText
+}
+$mutex = New-Object System.Threading.Mutex($false, "Local\SurviveOrDieAgent-$mutexSuffix")
 $mutexHeld = $false
 try {
   try { $mutexHeld = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mutexHeld = $true }
@@ -156,7 +187,7 @@ try {
     try {
       Push-Location $ProjectRoot
       try {
-        & $NodePath $NodeScript 2>&1 | ForEach-Object { Write-AgentLine ([string]$_) }
+        & $NodePath $Monitor $NodePath $DataDir $MonitorPollMilliseconds $NodeScript 2>&1 | ForEach-Object { Write-AgentLine ([string]$_) }
         $exitCode = [int]$LASTEXITCODE
       } finally { Pop-Location }
     } catch [System.Management.Automation.PipelineStoppedException] {
@@ -168,22 +199,35 @@ try {
     $uptimeMs = [math]::Max(0, ([DateTimeOffset]::UtcNow - $startedAt).TotalMilliseconds)
     $state.lastExitCode = $exitCode
     $state.lastRunStartedAtUtc = $startedAt.ToString('o')
-    $decisionJson = & $NodePath --input-type=module -e 'const { recoveryDelay } = await import(process.argv[1]); const d=recoveryDelay(JSON.parse(process.argv[2])); console.log(JSON.stringify(d));' ([System.Uri]::new($RecoveryPolicy).AbsoluteUri) (@{ code = $exitCode; signal = $null; stopped = (Test-OwnerStop); failures = [int]$state.failures; uptimeMs = $uptimeMs } | ConvertTo-Json -Compress)
+    $stoppedText = if (Test-OwnerStop) { "true" } else { "false" }
+    $decisionJson = & $NodePath $RecoveryDecision ([string]$exitCode) ([string]$state.failures) ([string][int64]$uptimeMs) $stoppedText
     if ($LASTEXITCODE -ne 0) { throw "Recovery policy evaluation failed; refusing an automatic restart." }
     $decision = $decisionJson | ConvertFrom-Json
-    if ($null -eq $decision -or (Test-OwnerStop)) {
-      $state.failures = 0
+    if (Test-OwnerStop) {
       $state.nextAttemptAtUtc = $null
       Save-RecoveryState $state
       Write-OperationalLog "Agent exited with code $exitCode; automatic recovery is not scheduled."
       exit 0
     }
+    if ($null -eq $decision) {
+      $state.nextAttemptAtUtc = $null
+      Save-RecoveryState $state
+      if ($exitCode -eq 0) {
+        $state.failures = 0
+        Save-RecoveryState $state
+        Write-OperationalLog "Agent exited cleanly; the bounded recovery counter was reset."
+        exit 0
+      }
+      Write-OperationalLog "Automatic recovery stopped after $MaximumFailures retries. The retry count remains persisted; run scripts/windows/start-agent.ps1 only after correcting the cause."
+      exit 1
+    }
 
     $state.failures = [int]$decision.failures
-    $retryAt = [DateTimeOffset]::UtcNow.AddMilliseconds([double]$decision.delayMs)
+    $delayMs = if ($TestMode) { [double]$TestDelayMilliseconds } else { [double]$decision.delayMs }
+    $retryAt = [DateTimeOffset]::UtcNow.AddMilliseconds($delayMs)
     $state.nextAttemptAtUtc = $retryAt.ToString('o')
     Save-RecoveryState $state
-    Write-OperationalLog "Agent exited with code $exitCode. Retry $($state.failures) of $MaximumFailures is scheduled after $([int]$decision.delayMs / 60000) minute(s)."
+    Write-OperationalLog "Agent exited with code $exitCode. Retry $($state.failures) of $MaximumFailures is scheduled after $([math]::Round($delayMs / 1000, 2)) second(s)."
     if ($state.failures -ge $MaximumFailures) {
       Write-OperationalLog "This is the final automatic retry; another failure will stop recovery until owner intervention."
     }

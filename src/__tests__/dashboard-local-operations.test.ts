@@ -51,5 +51,27 @@ describe("local dashboard operations status", () => {
     expect(payload.backup.configured).toBe(false);
     expect(payload.backup.verified).toBe(false);
     expect(payload.backup.archiveName).toBeNull();
+    expect(payload.update.activationAllowed).toBe(false);
+    expect(payload.update.candidateExecutionEnabled).toBe(false);
+  });
+
+  it("shows bounded runtime health and update blockers while forcing activation off", () => {
+    const directory = fixture();
+    fs.mkdirSync(path.join(directory, "supervisor"));
+    fs.writeFileSync(path.join(directory, "supervisor", "health-status.json"), JSON.stringify({
+      format: 1, state: "healthy", processAlive: true, dashboardResponsive: true, ollamaAvailable: false,
+      lowDisk: false, criticalDisk: false, availableDiskBytes: "123456", updatedAtUtc: "2026-12-04T12:00:00.000Z",
+      processId: 123, candidateExecutionEnabled: true,
+    }));
+    fs.writeFileSync(path.join(directory, "update-state.json"), JSON.stringify({
+      format: 1, status: "prepared", candidateId: "candidate-1", candidateSha256: "a".repeat(64),
+      activationAllowed: true, candidateExecutionEnabled: true, backupVerified: true,
+      blockers: ["trusted_activation_executor_not_installed", "unsafe blocker text !"],
+    }));
+
+    const payload = localOperationsPayload(directory);
+    expect(payload.runtimeHealth).toMatchObject({ state: "healthy", processAlive: true, dashboardResponsive: true, ollamaAvailable: false });
+    expect(payload.update).toMatchObject({ status: "disabled", activationAllowed: false, candidateExecutionEnabled: false, backupVerified: false });
+    expect(payload.update.blockers).toEqual(["trusted_activation_executor_not_installed"]);
   });
 });

@@ -112,13 +112,15 @@ Public retrieval is disabled by default. When local-only mode is active, the aut
 
 ### Self-improvement isolation readiness (detection only)
 
-Do not run candidate code on the host. Windows Sandbox is a possible disposable environment for a later owner-controlled verification process, but the project does not launch it, map a candidate into it, run commands inside it, or activate its output. Before considering any isolated verification, inspect host prerequisites with an elevated PowerShell window from the repository root:
+Do not run candidate code on the host. The project keeps candidate execution and updates disabled. Windows Sandbox can disable networking, provide read-only folder mappings and limit memory, but it does not expose a documented CPU quota or execution deadline. The proposed boundary is a disposable Hyper-V utility VM with no network adapter, bounded virtual disks, fixed memory, a CPU maximum and a host-owned timeout watchdog. It is not implemented as an execution runner yet. Read the full [Windows candidate isolation design](WINDOWS_CANDIDATE_ISOLATION.md).
+
+Inspect the host prerequisites from an elevated PowerShell window at the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\windows\inspect-self-mod-isolation.ps1
 ```
 
-The read-only check writes `%USERPROFILE%\.automaton\logs\self-mod-isolation-readiness.json`; the authenticated dashboard can display that owner-side report. It never enables an optional feature or executes candidate files. Windows Sandbox requires a supported Windows edition (Pro, Enterprise, Education and specified variants; Home is unsupported), hardware virtualization enabled in firmware, and sufficient CPU/RAM/disk. Microsoft lists 4 GB RAM and two CPU cores as minimums, with 8 GB and four cores recommended. Its `.wsb` configuration can disable networking and use read-only folder mappings, but those settings still need an owner to inspect and validate. The documented configuration does not provide a CPU quota or enforce an execution timeout. Therefore this project keeps candidate verification and activation disabled even when the readiness report says prerequisites appear available. Candidate workspaces and security controls remain outside the candidate's writable files. Physical review and a separately designed, tested isolation boundary are still required.
+The read-only check writes `%USERPROFILE%\.automaton\logs\self-mod-isolation-readiness.json`; the authenticated dashboard can display that owner-side report. It does not enable an optional feature, create a VM or execute candidate files. Hyper-V is unavailable on Windows Home; Windows 11 Pro, Enterprise and Education support it, subject to firmware and hardware requirements. The report lists both host prerequisites and unresolved isolation blockers. It always reports candidate execution disabled. Hyper-V does not provide a free guest Windows license by assumption; the guest image and licensing must be verified before any runner is considered. No Windows feature or firmware setting is changed automatically.
 
 Retryable task failures are persisted with an increasing retry delay (5 seconds initially, capped at 30 minutes); due tasks remain available after an agent restart. The dashboard shows the saved next retry time. This scheduling behavior still needs acceptance testing on Windows under real crash/restart conditions.
 

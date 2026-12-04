@@ -2,6 +2,18 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 20 — live health supervision and fail-closed update/isolation gates (4 December 2026)
+
+- Verified live `origin/work/local-first-windows` at Mission 19 commit `b4a4ce23de312540d159a7b582d1fb5a3a0b1e14`; `origin/main` remains `d8f816881fd24b6f5e3d616e59edec387a447667`. The worktree was clean before edits.
+- Connected `run-agent.ps1` to a continuously running local process monitor. It checks dashboard responsiveness, Ollama availability, available disk and free system memory, writes a bounded dashboard-readable health record, stops the app after five minutes of stalled dashboard health, and stops on critical disk pressure or an owner-stop marker. The monitor never starts/restarts Ollama and does not send health requests off loopback. The existing PowerShell supervisor keeps restart policy and bounded logs.
+- Fixed a supervisor lockout defect: exhausting the five retries now retains the exhausted counter and exits for owner intervention instead of resetting the counter and permitting another scheduled loop. The recovery-decision path now passes ordinary script arguments rather than relying on PowerShell 5.1 parsing of inline Node code.
+- Added Windows CI acceptance harnesses for actual process crash/retry, pending-retry recovery after supervisor interruption, owner stop, duplicate supervisor launch and five-retry exhaustion. Test mode is limited to fixed repository fixtures and data beneath the runner temporary directory. Node unit tests cover the monitor command-line path, disk/process/Ollama/RAM health status, timeout and owner stop.
+- Added exact candidate, package digest, manifest, baseline and time-limited owner-approval binding checks; a verified pre-update backup and every isolation property are mandatory. The dashboard exposes bounded runtime health and update blockers but always shows update activation disabled and never marks a backup verified from a status file. `UPDATE_ACTIVATION_EXECUTOR_INSTALLED` remains hard-coded false; readiness always reports activation and candidate execution false. There is still no update persistence, update switching or automatic rollback.
+- Replaced the Windows Sandbox-only readiness concept with a documented Hyper-V VM design in `docs/WINDOWS_CANDIDATE_ISOLATION.md`. It specifies no VM NIC, read-only candidate media, isolated bounded output VHDX, static RAM, CPU maximum, guest Job Object process limits, host watchdog, credential separation and disposable state. The detector now reports Hyper-V edition/feature/module/elevation and hardware state. No VM runner or trusted guest bootstrap is implemented; Windows guest licensing is unverified and candidate execution remains off.
+- Using Node 24.22.3 and pinned pnpm 10.28.1: frozen install, typecheck, production build, all 13 bounded offline groups (78 files), 19 Node supervisor/helper tests and focused update/dashboard checks (7 tests) passed. Local security/financial filters and dependency audits are delegated to the full CI workflow; these have not yet run for Mission 20.
+- PowerShell 5.1 and Hyper-V are unavailable in this workspace. The new Windows process acceptance harness, all PowerShell parsing, installer/backup tests and Node 20/22/Windows CI matrix have not run yet for this commit. No score changes are claimed pending hosted Windows verification; laptop operation, VM isolation and update/rollback acceptance remain physical tasks.
+- Mission 20 source commit and exact hosted workflow result will be recorded here after the verified fast-forward push and CI completion. `main` remains preserved. No spending, external publication or financial actions occurred.
+
 ## Mission 19 — Mission 18 integration and Windows operations (1 December 2026)
 
 - Verified the working branch and live origin at `work/local-first-windows`, commit `254cd9e72f9b14f8fad4bc6186bf6d52db978ec7`; `main` remains `d8f816881fd24b6f5e3d616e59edec387a447667`. The worktree was clean before Mission 19 changes.
@@ -128,21 +140,22 @@ The automatic audit fix was not used. It proposed broad overrides including majo
 - Actual Windows setup, startup/recovery, Ollama model loading, Android remote access and PowerShell backup/restore on the target HP laptop.
 - Local inference quality, sustained 16GB/32GB resource use and child-worker recovery after a real process restart.
 - Approval execution and pre-execution revalidation. The current design is intentionally audit-only and fails closed.
-- OS-level isolation for proposed code is not implemented or verified. Candidate/rollback workspaces are separated file trees only; no shell commands run, no test results are generated, and no code is activated. Rollback content is prepared for manual recovery but no automatic restore is enabled.
+- OS-level candidate isolation is still not implemented or verified. The Hyper-V design is documented, but no VM provisioner, guest Job Object bootstrap, candidate runner, host watchdog executor or signed boundary-attestation flow exists. Candidate/rollback workspaces remain file-tree staging only; no candidate shell runs and no code is activated.
 - Public-source retrieval is implemented and verified with injected local DNS/HTTP fixtures. Live external access is not tested here; retrieval provenance does not independently corroborate factual claims or source reliability.
 
 ## Outstanding development
 
-- Obtain an Actions run and fix any verified CI failures; determine or enable repository workflow permissions through GitHub owner settings if required.
+- Obtain and inspect the new Mission 20 Actions run; fix any verified Windows or Linux CI failures before claiming the added supervisor harness works.
 - Run the encrypted backup, wrong-passphrase, tamper, interrupted-restore and rollback acceptance cases on Windows PowerShell; confirm filesystem ACLs and recovery behavior on the target machine.
 - Repeat dependency audits as part of CI and review future transitive changes. The prior lockfile had 46 advisories (5 critical, 18 high, 21 moderate, 2 low); the current lockfile audit returns none at low severity or higher.
 - Add OS-enforced isolation before any proposal test runner can execute candidate code. Owner-only file staging and baseline rollback manifests exist, but no candidate command runs, no test results are generated and activation remains disabled.
-- Implement an owner-controlled, OS-isolated candidate verification runner only after a separately reviewed security boundary is demonstrated; include restricted verification profiles, immutable policy outside the candidate mount, recovery and pre-activation checks. Windows Sandbox lacks documented CPU/time quotas, so readiness detection is not sufficient to enable it.
+- Implement the Hyper-V boundary and trusted guest bootstrap in `docs/WINDOWS_CANDIDATE_ISOLATION.md`, including enforced CPU, memory, process, network, filesystem, disk and host-deadline controls, then pass adversarial Windows acceptance. The readiness detector and written design are not an execution boundary.
+- Complete update persistence, owner approval in the dashboard, pre-update backup execution, safe version switching, startup health gates, rollback and append-only update history. The current module evaluates a gate only; it has no activation or recovery executor.
 - Independently validate live retrieval from an owner-allowlisted, lawful public source on the laptop's network; confirm source terms and expected rate limits. Factual accuracy and source credibility remain owner-reviewed, not automatically verified.
 - Experiment outcomes remain owner-reported and no real-world experiment runner exists.
 - Extend task history/progress and time-series resource history; the dashboard now displays self-improvement workspace and rollback-manifest hashes, but no executed verification results exist.
 - Local workers now have persisted identities, parent links, harness turn/tool progress reports and restart-interruption history; percentage estimates and a parent acknowledgement protocol remain absent.
-- Verify crash/restart retry behavior on Windows and confirm resource-aware scheduling over a sustained run.
+- Verify the new crash/restart and health-monitor harness in hosted Windows CI, then repeat reboot/start/stop/retry/Ollama/disk and 24-hour resource acceptance on the HP ProBook.
 - Do not implement an executor for real financial transactions without a separate security review and owner authorization.
 
 ## Known issues and external blockers

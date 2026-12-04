@@ -87,7 +87,12 @@ jobs:
       - name: Production build
         run: pnpm run build
       - name: Test startup log retention and disk preflight
-        run: node --test scripts/windows/rotate-agent-log.test.mjs scripts/windows/check-disk-space.test.mjs scripts/windows/recovery-policy.test.mjs
+        run: node --test scripts/windows/rotate-agent-log.test.mjs scripts/windows/check-disk-space.test.mjs scripts/windows/recovery-policy.test.mjs scripts/windows/monitor-agent.test.mjs
+      - name: Test update gate and authenticated dashboard health
+        run: pnpm exec vitest run src/__tests__/windows-update-lifecycle.test.ts src/__tests__/dashboard-local-operations.test.ts
+      - name: Exercise Windows process supervisor failure recovery
+        shell: pwsh
+        run: .\scripts\windows\test-supervisor.ps1
       - name: Parse all installer and recovery scripts
         shell: pwsh
         run: |

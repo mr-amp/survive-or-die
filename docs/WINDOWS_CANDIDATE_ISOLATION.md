@@ -1,0 +1,46 @@
+# Windows candidate execution isolation design
+
+## Current state
+
+Candidate execution and update activation are disabled. `scripts/windows/inspect-self-mod-isolation.ps1` is a read-only prerequisite detector. It does not enable Windows features, create a VM, mount files or execute candidate code. A positive host report is not an isolation attestation.
+
+Windows Sandbox is not sufficient for this project's resource contract: its documented configuration can disable networking, map folders read-only and set memory, but it does not expose a CPU quota or execution deadline. The proposed boundary is a disposable Hyper-V utility VM, with no network adapter and no writable host folder. See Microsoft's [Windows Sandbox configuration](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file) and [Hyper-V installation requirements](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/get-started/install-hyper-v).
+
+Hyper-V is not available on Windows Home. Windows 11 Pro, Enterprise and Education editions have Hyper-V support; firmware virtualization, SLAT-capable CPU, sufficient RAM and administrative setup are required. The guest Windows image and its licensing are not assumed to be available or free. Do not enable a feature, change firmware, download a guest image or alter the laptop without the owner's review.
+
+## Required boundary before any runner can be enabled
+
+The host-side trusted controller and policy must remain outside all candidate-writable media. Each run must use a fresh, disposable VM and fresh working disk. The guest starts from a known, owner-verified base image; a candidate cannot alter that image or the host controller.
+
+| Resource or authority | Required enforcement |
+|---|---|
+| Candidate input | A content-addressed, read-only virtual disk or ISO. Verify the archive and each file hash before attachment and again inside the guest. |
+| Filesystem | No host profile, checkout, database, logs, dashboard token, DPAPI file or arbitrary shared folder. Candidate writes only to a dedicated virtual result disk with a fixed maximum capacity. Destroy the per-run working disk after extracting bounded, hash-checked output. |
+| Network | Create no VM network adapter and attach no virtual switch. Verify the adapter list is empty before boot and before launching the candidate. |
+| Process creation | A trusted guest bootstrap starts the candidate as a standard, non-administrator account. It creates the process suspended, assigns it to a Windows Job Object with an active-process limit, kill-on-close and no breakaway, then resumes it. No shell is exposed to the host. |
+| CPU | Set a fixed vCPU count and Hyper-V processor maximum before VM start. Verify the live VM settings match the signed run policy. |
+| Memory | Use static startup memory, disable dynamic memory, and reject a VM whose configured or live memory differs from policy. |
+| Disk | Use a fixed-capacity result VHDX and disposable differencing disk. Check host free space before creating either; refuse to run if configured disk capacity could exceed the remaining-space reserve. |
+| Time | The host controller owns a monotonic deadline. On timeout it forcibly turns off the VM, waits for it to stop, and records the result as timed out. A guest timer alone is insufficient. |
+| Credentials | Do not mount host credential stores or pass secrets to the guest. The guest gets no dashboard token, owner approval key, wallet material, cloud credential or DPAPI data. |
+| Live state and controls | Do not mount the live app, SQLite database, backups, approval store, policy files or financial controls. The guest's bootstrap and policy are protected from candidate writes. |
+| Recovery | Keep the prior known-good version and verified backup outside the guest. Treat an interrupted or ambiguous run as failed and discard its VM and writable disks. |
+
+Windows Job Objects expose process-count, memory, CPU-time and kill-on-close limits. Hyper-V exposes virtual processor maximum, fixed memory and bounded virtual-disk controls. The trusted controller must apply and independently re-read these settings; merely writing a configuration file does not establish that they were enforced. Microsoft references: [Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), [Hyper-V processor limits](https://learn.microsoft.com/en-us/powershell/module/hyper-v/set-vmprocessor), and [Hyper-V memory limits](https://learn.microsoft.com/en-us/powershell/module/hyper-v/set-vm).
+
+## Approval and update sequence
+
+1. Prepare a candidate in the existing non-executing workspace. Bind its exact package SHA-256, manifest SHA-256, candidate ID and current baseline version.
+2. Verify manifest contents, protected paths, package contents, compatibility and source baseline. Any byte or baseline change invalidates prior validation and approval.
+3. Run only inside the disposable VM after all isolation checks pass. Record the signed policy digest, VM configuration, output hashes, exit status, resource limits and deadline result.
+4. Require the authenticated owner to approve the exact candidate digest and baseline. Approval expires within 24 hours, is revoked on any digest/baseline change, and authorizes only this candidate.
+5. Create and verify a pre-update encrypted backup of the current application state. Never prune the only verified recovery copy.
+6. A trusted updater outside the candidate stages a versioned release, records an exclusive update lock and switches the active version only after revalidating the exact approval and backup.
+7. Start the new version under the supervisor. Require bounded local health checks for the runtime, authenticated dashboard, SQLite integrity and configured Ollama endpoint. On timeout, crash or failed health check, restore the previous version and verify the restored state before reporting recovery.
+8. Preserve an append-only update history. Do not let candidate code write to the updater, approval record, recovery image, or history.
+
+The repository currently implements only an exact-binding/update-readiness contract and dashboard visibility. It does not ship the VM runner, guest Job Object bootstrap, approval activation executor, version switcher or automatic rollback. `UPDATE_ACTIVATION_EXECUTOR_INSTALLED` is a constant `false`, and readiness always returns `activationAllowed: false`. These items must not be changed to `true` until the implementation and target-device adversarial acceptance both pass.
+
+## Required physical acceptance
+
+On the HP ProBook, verify Windows edition and license, firmware virtualization, Hyper-V feature and management module, free storage, RAM impact while Ollama is loaded, guest image provenance, VM resource settings, no network path, host-file non-access, process escape attempts, process/memory/time/disk limits, watchdog termination, crash/reboot recovery, exact approval expiry/revocation, backup restoration and automatic rollback. Candidate execution stays disabled until every check is independently reviewed and passes. A hosted Windows CI result cannot prove these laptop controls.

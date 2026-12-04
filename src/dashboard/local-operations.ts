@@ -21,6 +21,8 @@ function safeText(value: unknown, maximum = 200): string | null {
 export function localOperationsPayload(dataDirectory: string) {
   const supervisorDirectory = path.join(dataDirectory, "supervisor");
   const recovery = readPrivateJson(path.join(supervisorDirectory, "recovery-state.json"));
+  const runtimeHealth = readPrivateJson(path.join(supervisorDirectory, "health-status.json"));
+  const updateState = readPrivateJson(path.join(dataDirectory, "update-state.json"));
   const backupSchedule = readPrivateJson(path.join(dataDirectory, "backup-schedule.json"));
   const backupHealth = readPrivateJson(path.join(dataDirectory, "backup-health.json"));
   let ownerStop = false;
@@ -47,6 +49,12 @@ export function localOperationsPayload(dataDirectory: string) {
     : null;
   const healthVerified = backupHealth?.format === 1 && backupHealth.verified === true && backupHealth.lastStatus === "verified" &&
     archiveName !== null && typeof backupHealth.archiveSha256 === "string" && /^[a-f0-9]{64}$/.test(backupHealth.archiveSha256);
+  const healthState = runtimeHealth?.format === 1 && ["healthy", "critical_disk_space", "owner_stop", "unresponsive_process", "exited"].includes(String(runtimeHealth.state))
+    ? String(runtimeHealth.state)
+    : "unknown";
+  const updateBlockers = Array.isArray(updateState?.blockers)
+    ? updateState.blockers.filter((item): item is string => typeof item === "string" && /^[a-z0-9_]{1,80}$/.test(item)).slice(0, 20)
+    : ["update_state_unavailable"];
 
   return {
     supervisor: {
@@ -55,6 +63,34 @@ export function localOperationsPayload(dataDirectory: string) {
       failures,
       nextAttemptAtUtc: safeText(recovery?.nextAttemptAtUtc, 40),
       lastExitCode: typeof recovery?.lastExitCode === "number" && Number.isInteger(recovery.lastExitCode) ? recovery.lastExitCode : null,
+    },
+    runtimeHealth: {
+      state: healthState,
+      processAlive: runtimeHealth?.format === 1 && runtimeHealth.processAlive === true,
+      dashboardResponsive: runtimeHealth?.format === 1 && runtimeHealth.dashboardResponsive === true,
+      ollamaAvailable: runtimeHealth?.format === 1 && runtimeHealth.ollamaAvailable === true,
+      lowDisk: runtimeHealth?.format === 1 && runtimeHealth.lowDisk === true,
+      criticalDisk: runtimeHealth?.format === 1 && runtimeHealth.criticalDisk === true,
+      availableDiskBytes: runtimeHealth?.format === 1 && typeof runtimeHealth.availableDiskBytes === "string" && /^\d{1,20}$/.test(runtimeHealth.availableDiskBytes)
+        ? runtimeHealth.availableDiskBytes
+        : null,
+      availableMemoryBytes: runtimeHealth?.format === 1 && typeof runtimeHealth.availableMemoryBytes === "number" && Number.isSafeInteger(runtimeHealth.availableMemoryBytes) && runtimeHealth.availableMemoryBytes >= 0
+        ? runtimeHealth.availableMemoryBytes
+        : null,
+      memoryPressure: runtimeHealth?.format === 1 && runtimeHealth.memoryPressure === true,
+      updatedAtUtc: safeText(runtimeHealth?.updatedAtUtc, 40),
+    },
+    update: {
+      status: "disabled",
+      candidateId: safeText(updateState?.candidateId, 40),
+      candidateSha256: typeof updateState?.candidateSha256 === "string" && /^[a-f0-9]{64}$/.test(updateState.candidateSha256)
+        ? updateState.candidateSha256
+        : null,
+      activationAllowed: false,
+      candidateExecutionEnabled: false,
+      approvalExpiresAt: safeText(updateState?.approvalExpiresAt, 40),
+      backupVerified: false,
+      blockers: updateBlockers,
     },
     backup: {
       configured: Boolean(frequency && scheduledTime && retentionCount),
