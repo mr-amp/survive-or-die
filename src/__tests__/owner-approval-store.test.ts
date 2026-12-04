@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createDatabase } from "../state/database.js";
 import {
   cancelOwnerApproval,
+  getOwnerApprovalRequest,
   listOwnerApprovalEvents,
   listOwnerApprovalRequests,
   requestOwnerApproval,
@@ -67,6 +68,14 @@ describe("persistent owner approval review", () => {
     expect(approved?.actionParameters).toEqual(input.actionParameters);
     expect(reviewOwnerApproval(db.raw, first.id, "approved", "owner-dashboard")).toBeNull();
     expect(listOwnerApprovalEvents(db.raw, first.id).map((event) => event.eventType)).toEqual(["approved", "requested"]);
+  });
+
+  it("fails closed when persisted action parameters no longer match their immutable digest", () => {
+    const pending = requestOwnerApproval(db.raw, input);
+    expect(getOwnerApprovalRequest(db.raw, pending.id)?.actionHash).toBe(pending.actionHash);
+    db.raw.prepare("UPDATE owner_approval_requests SET action_parameters = ? WHERE id = ?")
+      .run(JSON.stringify({ amount_cents: 999, to_address: "0xabc" }), pending.id);
+    expect(getOwnerApprovalRequest(db.raw, pending.id)).toBeNull();
   });
 
   it("rejects self-review and supports cancellation and revocation", () => {

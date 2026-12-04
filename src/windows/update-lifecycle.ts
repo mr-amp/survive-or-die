@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import type Database from "better-sqlite3";
+import { getOwnerApprovalRequest, requestOwnerApproval, type OwnerApprovalRequest } from "../approvals/store.js";
 
 export interface UpdateCandidateManifest {
   candidateId: string;
@@ -51,6 +53,9 @@ const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // No activation executor is shipped. A readiness decision can never execute candidate code.
 export const UPDATE_ACTIVATION_EXECUTOR_INSTALLED = false;
 
+const UPDATE_APPROVAL_REQUESTER = "windows-update-lifecycle";
+const UPDATE_APPROVAL_ACTION = "activate_update";
+
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -74,6 +79,77 @@ export function updateApprovalBinding(candidate: Pick<UpdateCandidateManifest,
     manifestSha256: candidate.manifestSha256,
     baselineVersion: candidate.baselineVersion,
   }));
+}
+
+/**
+ * Persist an owner-review request for one exact update candidate. This is an
+ * audit/approval record only: no update executor consumes it and the request
+ * does not grant the runtime permission to execute candidate code.
+ */
+export function requestExactUpdateApproval(
+  db: Database.Database,
+  candidate: UpdateCandidateManifest,
+  currentVersion: string,
+  now = new Date(),
+): OwnerApprovalRequest {
+  const nowMs = now.getTime();
+  const preparedAt = parseUtcTimestamp(candidate.preparedAt);
+  if (!Number.isFinite(nowMs) || !Number.isFinite(preparedAt) || preparedAt > nowMs ||
+      candidate.packageSha256 !== candidate.observedPackageSha256 ||
+      candidate.manifestSha256 !== candidate.observedManifestSha256 ||
+      candidate.compatibility !== "passed" || candidate.validation !== "passed" ||
+      candidate.baselineVersion !== currentVersion || candidate.baselineVersion.length > 120 || !candidate.baselineVersion) {
+    throw new Error("Update candidate must be intact, validated, compatible and based on the current recorded baseline before owner review.");
+  }
+  // Also validates the canonical candidate ID and both digest formats.
+  updateApprovalBinding(candidate);
+  return requestOwnerApproval(db, {
+    requesterId: UPDATE_APPROVAL_REQUESTER,
+    requesterKind: "agent",
+    scope: "software_change",
+    actionName: UPDATE_APPROVAL_ACTION,
+    actionParameters: {
+      candidateId: candidate.candidateId,
+      packageSha256: candidate.packageSha256,
+      manifestSha256: candidate.manifestSha256,
+      baselineVersion: candidate.baselineVersion,
+    },
+    description: "Review this exact update candidate. Approval is recorded for audit and does not enable execution or activation.",
+    riskLevel: "dangerous",
+    expiresInMs: 24 * 60 * 60_000,
+  }, now);
+}
+
+/** Convert the generic durable owner-review record into update evidence only
+ * after checking its action, scope, exact candidate parameters and decision. */
+export function exactUpdateApprovalFromOwnerRecord(
+  db: Database.Database,
+  candidate: UpdateCandidateManifest,
+  requestId: string,
+): ExactUpdateApproval | null {
+  const record = getOwnerApprovalRequest(db, requestId);
+  if (!record || record.requesterId !== UPDATE_APPROVAL_REQUESTER || record.requesterKind !== "agent" ||
+      record.scope !== "software_change" || record.actionName !== UPDATE_APPROVAL_ACTION ||
+      record.estimatedCostCents !== null || record.riskLevel !== "dangerous" ||
+      (record.status !== "approved" && record.status !== "revoked") || !record.reviewedBy ||
+      record.reviewedBy === record.requesterId || !record.reviewedAt) return null;
+  const parameters = record.actionParameters;
+  const keys = Object.keys(parameters).sort();
+  if (keys.join(",") !== "baselineVersion,candidateId,manifestSha256,packageSha256" ||
+      parameters.candidateId !== candidate.candidateId || parameters.packageSha256 !== candidate.packageSha256 ||
+      parameters.manifestSha256 !== candidate.manifestSha256 || parameters.baselineVersion !== candidate.baselineVersion) return null;
+  let bindingSha256: string;
+  try { bindingSha256 = updateApprovalBinding(candidate); } catch { return null; }
+  return {
+    candidateId: candidate.candidateId,
+    packageSha256: candidate.packageSha256,
+    manifestSha256: candidate.manifestSha256,
+    baselineVersion: candidate.baselineVersion,
+    bindingSha256,
+    approvedAt: record.reviewedAt,
+    expiresAt: record.expiresAt,
+    revokedAt: record.status === "revoked" ? record.reviewedAt : null,
+  };
 }
 
 export function evaluateUpdateReadiness(input: {

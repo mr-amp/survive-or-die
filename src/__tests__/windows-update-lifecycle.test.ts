@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   evaluateUpdateReadiness,
+  exactUpdateApprovalFromOwnerRecord,
+  requestExactUpdateApproval,
   updateApprovalBinding,
   UPDATE_ACTIVATION_EXECUTOR_INSTALLED,
   type ExactUpdateApproval,
@@ -8,6 +10,8 @@ import {
   type UpdateCandidateManifest,
   type VerifiedPreUpdateBackup,
 } from "../windows/update-lifecycle.js";
+import { createDatabase } from "../state/database.js";
+import { reviewOwnerApproval, revokeOwnerApproval } from "../approvals/store.js";
 
 const now = new Date("2026-12-04T12:00:00.000Z");
 const isolation: IsolationAcceptance = {
@@ -35,6 +39,41 @@ function evaluate(overrides: Partial<Parameters<typeof evaluateUpdateReadiness>[
 }
 
 describe("exact owner-approved update readiness", () => {
+  it("persists owner approval bound to the exact validated update and rejects tampering or revocation", () => {
+    const db = createDatabase(":memory:");
+    try {
+      const pending = requestExactUpdateApproval(db.raw, candidate, "base-1", new Date("2026-12-04T11:00:00.000Z"));
+      expect(pending.status).toBe("pending");
+      expect(exactUpdateApprovalFromOwnerRecord(db.raw, candidate, pending.id)).toBeNull();
+
+      const approved = reviewOwnerApproval(db.raw, pending.id, "approved", "owner-dashboard", "Reviewed exact candidate", new Date("2026-12-04T11:30:00.000Z"));
+      const evidence = exactUpdateApprovalFromOwnerRecord(db.raw, candidate, pending.id);
+      expect(evidence).toMatchObject({ candidateId: candidate.candidateId, packageSha256: candidate.packageSha256, manifestSha256: candidate.manifestSha256 });
+      expect(evaluate({ approval: evidence }).blockers).not.toContain("owner_approval_missing");
+      expect(evaluate({ approval: evidence }).activationAllowed).toBe(false);
+
+      const changed = { ...candidate, packageSha256: "d".repeat(64), observedPackageSha256: "d".repeat(64) };
+      expect(exactUpdateApprovalFromOwnerRecord(db.raw, changed, pending.id)).toBeNull();
+      const revoked = revokeOwnerApproval(db.raw, pending.id, "owner-dashboard", "Candidate withdrawn", new Date("2026-12-04T11:40:00.000Z"));
+      expect(exactUpdateApprovalFromOwnerRecord(db.raw, candidate, pending.id)?.revokedAt).toBe("2026-12-04T11:40:00.000Z");
+      expect(evaluate({ approval: exactUpdateApprovalFromOwnerRecord(db.raw, candidate, pending.id) }).blockers).toContain("owner_approval_revoked");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses owner review for unvalidated, tampered or future-dated candidate packages", () => {
+    const db = createDatabase(":memory:");
+    try {
+      expect(() => requestExactUpdateApproval(db.raw, { ...candidate, validation: "not_run" }, "base-1", now)).toThrow(/intact, validated/);
+      expect(() => requestExactUpdateApproval(db.raw, { ...candidate, observedPackageSha256: "d".repeat(64) }, "base-1", now)).toThrow(/intact, validated/);
+      expect(() => requestExactUpdateApproval(db.raw, { ...candidate, preparedAt: "2026-12-04T12:01:00.000Z" }, "base-1", now)).toThrow(/intact, validated/);
+      expect(() => requestExactUpdateApproval(db.raw, candidate, "base-2", now)).toThrow(/intact, validated/);
+    } finally {
+      db.close();
+    }
+  });
+
   it("binds approval to the candidate package, manifest and baseline", () => {
     expect(updateApprovalBinding(candidate)).not.toBe(updateApprovalBinding({ ...candidate, packageSha256: "d".repeat(64) }));
     const changed = { ...candidate, packageSha256: "d".repeat(64), observedPackageSha256: "d".repeat(64) };

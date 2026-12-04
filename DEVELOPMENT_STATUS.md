@@ -2,17 +2,24 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
-## Mission 24 — continuous monitor failure containment and dashboard reporting (4 December 2026)
+## Mission 26 — durable exact-candidate update approval (4 December 2026)
 
-- Health sampling and health-record writes fail closed. If disk, memory, stop-marker, probe or status-file handling throws while the app is running, the monitor requests process-tree termination and uses a direct-child fallback. It confirms child exit with bounded waits and another termination attempt; if exit remains unconfirmed, status stays `processAlive: true` with `process_termination_failed`. It never treats a termination request as proof the process stopped.
-- The authenticated operations endpoint and dashboard preserve fresh `health_monitor_failure` and `process_termination_failed` states and show a bounded diagnostic. Regressions cover disk-sensor failure, unsafe status paths and dashboard status rendering.
-- Local verification: monitor tests (8), dashboard tests (5), typecheck, production build, 14 offline groups (79 files), security (124), financial (38) and `git diff --check` passed. Hosted run `47402385050` passed on exact monitor/dashboard checkpoint `324815b24319591c37528230e9682ca7ce098440`: Node 20/22, Windows Server 2025, all offline/security/financial suites and full/production dependency audits.
-- No scored requirement moved. The monitor still needs target laptop acceptance. Candidate execution and update activation remain disabled.
+- Update review now uses the existing persistent owner-approval ledger. A request is created only for an intact candidate with canonical digests, successful compatibility and validation, and a valid preparation timestamp. Its action parameters bind candidate ID, package digest, manifest digest and baseline version; the existing ledger records owner approval, rejection, expiry and revocation.
+- A conversion helper accepts only the matching approved/revoked ledger record and produces update-readiness evidence. Candidate tampering or unrelated approval records are rejected. Approval remains audit evidence only: the activation executor constant remains false, and update readiness remains blocked on isolation and executor requirements.
+- New exact-binding, tampering, database-digest, candidate-validation, and revocation tests passed with the owner-approval store suite (14 tests total). The complete offline suite passed all 14 groups across 79 files (1,725 tests) with no failed or timed-out groups; TypeScript, production build, the 124-test security filter, the 38-test financial filter, both dependency audits, and `git diff --check` passed. This batch still needs hosted CI.
+- No completion scores change: the persistent approval evidence closes a subcomponent but the activation/rollback workflow remains incomplete.
+
+## Mission 24 — terminate the managed app when health monitoring fails (4 December 2026)
+
+- Health sampling and health-record writes now fail closed. If disk, memory, stop-marker, probe, or status-file handling throws while the app is running, the monitor requests process-tree termination and uses a direct-child fallback. It reports a health-monitor failure instead of exiting silently and leaving the child unmanaged.
+- Fatal shutdown confirms child exit with bounded waits and a second termination attempt. The final status reports `processAlive: true` and `process_termination_failed` if the child does not confirm exit; it no longer claims success just because a termination request was sent. Failure to write the final status is logged while preserving the shutdown result.
+- Added regressions for disk-sensor failure and an unsafe health-status path. Focused Windows monitor tests (8), TypeScript, production build, JavaScript syntax, and `git diff --check` passed locally. Hosted run `47400577284` passed the exact monitor-only checkpoint `50cdd4d1cbbc843b03624d80bee128c0a0e90cf2` across Node 20/22, Windows Server 2025, all 14 offline groups, security and financial filters, and dependency audits.
+- The authenticated local-operations endpoint and dashboard now preserve and display fresh `health_monitor_failure` and `process_termination_failed` states with a bounded diagnostic, instead of reducing them to generic stale health. Dashboard payload tests (5) and all 14 local offline groups (79 files) passed on this integration; hosted run `47403772735` passed this dashboard change on its descendant commit.
 
 ## Mission 25 — use the trusted Windows termination utility path (4 December 2026)
 
-- The process monitor now resolves `taskkill.exe` from `%SystemRoot%\\System32` (or `%WINDIR%\\System32`), verifies that the file exists and invokes it by absolute path. If the Windows system directory or utility is unavailable, it falls back to direct-child termination instead of resolving a same-named executable through `PATH`.
-- Focused monitor tests (8), TypeScript, production build, security (124), financial (38) and `git diff --check` passed locally after this change. The full offline suite passed on the immediately preceding dashboard checkpoint. Hosted Windows verification of the new absolute-path owner-stop/failure-recovery path is pending. No completion score changes are claimed.
+- The process monitor now resolves `taskkill.exe` from `%SystemRoot%\System32` (or `%WINDIR%\System32`), verifies that the file exists, and invokes it by absolute path. If the Windows system directory or utility is unavailable, termination falls back to the direct child instead of resolving a same-named executable through `PATH`.
+- Focused monitor tests (8), TypeScript, production build, and `git diff --check` passed locally. Hosted run `47403772735` passed on commit `21766988e1b11b86c7b533fc6fb4788c0b5f45a7`, including Windows supervisor owner-stop/retry/recovery and duplicate-launch checks, Hyper-V inspector harness, backup/restore, full offline/security/financial tests and audits. No completion score changes are claimed.
 
 ## Mission 23 — fail closed on unsigned isolation claims (4 December 2026)
 

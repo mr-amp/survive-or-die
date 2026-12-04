@@ -172,6 +172,19 @@ export function listOwnerApprovalRequests(
   return (rows as any[]).map(rowToRequest);
 }
 
+export function getOwnerApprovalRequest(db: Database.Database, requestId: string): OwnerApprovalRequest | null {
+  if (typeof requestId !== "string" || !/^[0-9A-HJKMNP-TV-Z]{26}$/i.test(requestId)) return null;
+  const row = db.prepare("SELECT * FROM owner_approval_requests WHERE id = ?").get(requestId) as any;
+  if (!row) return null;
+  const request = rowToRequest(row);
+  const expectedHash = createHash("sha256").update(canonicalJson({
+    scope: request.scope,
+    actionName: request.actionName,
+    actionParameters: request.actionParameters,
+  })).digest("hex");
+  return expectedHash === request.actionHash ? request : null;
+}
+
 export function listOwnerApprovalEvents(
   db: Database.Database,
   requestId?: string,
