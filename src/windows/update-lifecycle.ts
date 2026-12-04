@@ -47,11 +47,18 @@ export interface IsolationAcceptance {
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const CANDIDATE_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // No activation executor is shipped. A readiness decision can never execute candidate code.
 export const UPDATE_ACTIVATION_EXECUTOR_INSTALLED = false;
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+function parseUtcTimestamp(value: unknown): number {
+  if (typeof value !== "string" || !UTC_TIMESTAMP.test(value)) return Number.NaN;
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value ? milliseconds : Number.NaN;
 }
 
 export function updateApprovalBinding(candidate: Pick<UpdateCandidateManifest,
@@ -90,14 +97,14 @@ export function evaluateUpdateReadiness(input: {
   if (candidate.baselineVersion !== currentVersion) blockers.push("baseline_changed");
   if (candidate.compatibility !== "passed") blockers.push("compatibility_not_passed");
   if (candidate.validation !== "passed") blockers.push("candidate_validation_not_passed");
-  const preparedAt = Date.parse(candidate.preparedAt);
+  const preparedAt = parseUtcTimestamp(candidate.preparedAt);
   if (!Number.isFinite(preparedAt) || !Number.isFinite(nowMs) || preparedAt > nowMs) blockers.push("candidate_timestamp_invalid");
   if (!approval) blockers.push("owner_approval_missing");
   else {
     let expectedBinding: string | null = null;
     try { expectedBinding = updateApprovalBinding(candidate); } catch { /* malformed candidates fail closed below */ }
-    const expires = Date.parse(approval.expiresAt);
-    const approved = Date.parse(approval.approvedAt);
+    const expires = parseUtcTimestamp(approval.expiresAt);
+    const approved = parseUtcTimestamp(approval.approvedAt);
     if (approval.candidateId !== candidate.candidateId || approval.packageSha256 !== candidate.packageSha256 ||
         approval.manifestSha256 !== candidate.manifestSha256 || approval.baselineVersion !== currentVersion ||
         approval.bindingSha256 !== expectedBinding) blockers.push("owner_approval_binding_mismatch");
@@ -107,8 +114,8 @@ export function evaluateUpdateReadiness(input: {
       blockers.push("owner_approval_expired_or_invalid");
     }
   }
-  const backupCreatedAt = backup ? Date.parse(backup.createdAt) : Number.NaN;
-  const approvalTime = approval ? Date.parse(approval.approvedAt) : Number.NaN;
+  const backupCreatedAt = backup ? parseUtcTimestamp(backup.createdAt) : Number.NaN;
+  const approvalTime = approval ? parseUtcTimestamp(approval.approvedAt) : Number.NaN;
   if (!backup || !backup.verified || !SHA256.test(backup.archiveSha256) || backup.baselineVersion !== currentVersion ||
       !Number.isFinite(backupCreatedAt) || !Number.isFinite(nowMs) || backupCreatedAt > nowMs ||
       (Number.isFinite(approvalTime) && backupCreatedAt < approvalTime)) blockers.push("verified_pre_update_backup_missing");

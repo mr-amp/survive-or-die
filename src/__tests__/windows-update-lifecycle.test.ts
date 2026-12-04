@@ -62,6 +62,16 @@ describe("exact owner-approved update readiness", () => {
     expect(result.activationAllowed).toBe(false);
   });
 
+  it("rejects noncanonical or calendar-invalid approval and backup timestamps", () => {
+    const result = evaluate({
+      approval: { ...approval(), approvedAt: "2026-12-04", expiresAt: "2026-02-31T12:00:00.000Z" },
+      backup: { ...backup, createdAt: "2026" },
+    });
+    expect(result.blockers).toContain("owner_approval_expired_or_invalid");
+    expect(result.blockers).toContain("verified_pre_update_backup_missing");
+    expect(result.activationAllowed).toBe(false);
+  });
+
   it("requires a verified pre-update backup and every isolation guarantee", () => {
     const result = evaluate({ backup: { ...backup, verified: false }, isolation: { ...isolation, cpuLimited: false, networkDenied: false } });
     expect(result.blockers).toContain("verified_pre_update_backup_missing");
