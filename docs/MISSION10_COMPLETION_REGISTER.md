@@ -61,6 +61,10 @@ Ten equal-weight items: prerequisites/install, local model profiles, local-only 
 
 Mission 20 added continuous process/disk/memory/Ollama monitoring, Windows supervisor failure tests, a Hyper-V isolation design, fail-closed update-readiness checks and stale-health reporting. Hosted run `47338535384` passed on commit `50cd15fc6067c0d2bc8152ea55141656d2892a0d`; the complete run `47340159550` also passed on latest code commit `45f40c93a951e5121780726a8f2b923833815190`. No existing row moved to fully implemented: the monitor still needs target-device acceptance; the Hyper-V runner and trusted guest bootstrap are not implemented; and there is no update activation or automatic rollback executor. Scores and denominators therefore remain unchanged.
 
+### Mission 23 — unsigned isolation claims remain blocked (4 December 2026)
+
+The Hyper-V assessor previously marked an “attestation present” check green when a report contained any valid-looking SHA-256 digest, although it did not verify a signature or reviewer identity. The check now remains false until a trusted verifier and pinned reviewer key exist. Tests cover both a valid-shaped digest and no digest. This removes a misleading positive diagnostic; it does not add an isolation capability or change any completion score. Candidate execution remains disabled.
+
 ### Mission 22 — corrected Hyper-V media model and local-only model routing (4 December 2026)
 
 - On top of the live development checkpoint `c29d217ef99039e311c919da50bb92bab8243b58`, the Windows inspector and isolation policy now model candidate input as one confined, size-bounded, SHA-256-recorded ISO mounted as read-only DVD media. The VM disk set is exactly a confined parentless base VHDX, a differencing guest-work disk and a bounded standalone writable candidate-output VHDX. The previous assumption that candidate source was a read-only VHDX was removed. Dashboard parsing displays these host observations as untrusted and continues to force execution and activation false.

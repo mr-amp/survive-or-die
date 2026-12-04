@@ -2,6 +2,13 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 23 — fail closed on unsigned isolation claims (4 December 2026)
+
+- On verified development checkpoint `3294f5ce54a2eea973330e11290a2ad5a8007cc6`, tightened the Hyper-V isolation assessor: a report-supplied SHA-256 is explicitly untrusted metadata and can no longer make the independent-validation check pass. That check remains false until a trusted signature verifier and pinned reviewer identity are actually implemented and exercised. Candidate execution and update activation remain disabled.
+- Added a regression test proving a well-formed digest and a missing digest both fail the independent-validation gate. The focused isolation suite passed (6 tests), TypeScript passed, and `git diff --check` passed locally.
+- The preceding documentation-repair checkpoint `3294f5ce54a2eea973330e11290a2ad5a8007cc6` completed free hosted run `47396277250` successfully across Node 20, Node 22, Windows Server 2025 and dependency auditing. That commit restored the status files and added only documentation to the already-tested source.
+- No completion score changes are claimed. Independent signed validation, trusted guest runner, enforceable guest process/disk quotas, host deadline runner, activation/rollback executor and ProBook acceptance remain open. `main` remains preserved; no spending or external business actions occurred.
+
 ## Mission 22 — Hyper-V inspector correction and local-only model routing (4 December 2026)
 
 - Verified live development baseline `c29d217ef99039e311c919da50bb92bab8243b58`; preserved `main` at `d8f816881fd24b6f5e3d616e59edec387a447667`. The source changes are on development commit `5ff7f213d0f1e274bffc37965092656bfff79b20`.

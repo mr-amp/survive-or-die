@@ -52,6 +52,7 @@ export interface HyperVIsolationObservation {
   hostDeadlineSeconds: number;
   noOwnerCredentialsMounted: boolean;
   noLiveStateMounted: boolean;
+  /** Untrusted report metadata only; a hash does not prove reviewer identity or signature validity. */
   independentValidationSha256: string | null;
 }
 
@@ -137,11 +138,10 @@ export function assessHyperVIsolation(observation: HyperVIsolationObservation): 
   add("all_vm_artifacts_confined_to_protected_root", Boolean(observation.protectedRoot) &&
     [observation.vmConfigurationPath, observation.baseImagePath, observation.candidateMediaPath, observation.outputDiskPath]
       .every((file) => typeof file === "string" && isWithin(observation.protectedRoot, file)));
-  // A local report cannot prove independent validation. Require an externally
-  // reviewed attestation digest for reporting purposes, but do not treat its
-  // presence as a signature or authorization.
-  add("independent_validation_attestation_present", typeof observation.independentValidationSha256 === "string" &&
-    HASH.test(observation.independentValidationSha256));
+  // A digest alone is not a signed, independently verified attestation. Keep
+  // this check failed until a trusted verifier with a pinned reviewer key is
+  // implemented and exercised; report-provided text must never satisfy it.
+  add("independent_validation_cryptographically_verified", false);
 
   for (const check of checks) if (!check.passed) blockers.push(check.check);
   blockers.push("trusted_candidate_runner_not_installed");

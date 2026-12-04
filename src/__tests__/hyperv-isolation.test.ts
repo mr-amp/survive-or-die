@@ -62,11 +62,23 @@ describe("Hyper-V candidate isolation assessment", () => {
   it("checks the measured resource, media, network and guest job limits", () => {
     const assessment = assessHyperVIsolation(observation);
     expect(assessment.status).toBe("blocked");
-    expect(assessment.hostConfigurationChecks.every((check) => check.passed)).toBe(true);
+    expect(assessment.hostConfigurationChecks.filter((check) => check.check !== "independent_validation_cryptographically_verified")
+      .every((check) => check.passed)).toBe(true);
+    expect(assessment.hostConfigurationChecks.find((check) => check.check === "independent_validation_cryptographically_verified")?.passed).toBe(false);
     expect(assessment.blockers).toContain("trusted_candidate_runner_not_installed");
     expect(assessment.blockers).toContain("independent_isolation_attestation_not_cryptographically_verified");
     expect(assessment.candidateExecutionEnabled).toBe(false);
     expect(assessment.activationEnabled).toBe(false);
+  });
+
+  it("does not treat a report-supplied digest as cryptographic independent validation", () => {
+    for (const digest of ["d".repeat(64), null]) {
+      const assessment = assessHyperVIsolation({ ...observation, independentValidationSha256: digest });
+      expect(assessment.hostConfigurationChecks.find((check) => check.check === "independent_validation_cryptographically_verified")?.passed).toBe(false);
+      expect(assessment.blockers).toContain("independent_validation_cryptographically_verified");
+      expect(assessment.candidateExecutionEnabled).toBe(false);
+      expect(assessment.activationEnabled).toBe(false);
+    }
   });
 
   it("blocks any missing or over-limit enforcement control", () => {
