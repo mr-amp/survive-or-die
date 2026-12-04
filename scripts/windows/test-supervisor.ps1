@@ -26,7 +26,7 @@ function New-Case([string]$Name) {
   }
   $agent = Join-Path $PSScriptRoot ("supervisor-test-fixtures\" + $scenario + ".mjs")
   if (-not (Test-Path -LiteralPath $agent -PathType Leaf)) { throw "Fixed test fixture is missing: $scenario" }
-  return [pscustomobject]@{ Directory = $directory; Agent = $agent; Scenario = $scenario; State = (Join-Path $directory "supervisor\recovery-state.json"); Stop = (Join-Path $directory "STOP"); Output = (Join-Path $directory "supervisor.stdout.log") }
+  return [pscustomobject]@{ Directory = $directory; Agent = $agent; Scenario = $scenario; State = (Join-Path $directory "supervisor\recovery-state.json"); Health = (Join-Path $directory "supervisor\health-status.json"); Stop = (Join-Path $directory "STOP"); Output = (Join-Path $directory "supervisor.stdout.log") }
 }
 
 function Start-Case($Case, [int]$RetryDelayMs = 25) {
@@ -51,6 +51,20 @@ function Wait-State($Case, [scriptblock]$Predicate, [int]$Seconds = 20) {
     Start-Sleep -Milliseconds 100
   }
   throw "Timed out waiting for supervisor state in $($Case.Directory)."
+}
+
+function Wait-Health($Case, [scriptblock]$Predicate, [int]$Seconds = 20) {
+  $deadline = [DateTimeOffset]::UtcNow.AddSeconds($Seconds)
+  while ([DateTimeOffset]::UtcNow -lt $deadline) {
+    if (Test-Path -LiteralPath $Case.Health -PathType Leaf) {
+      try {
+        $health = Get-Content -Raw -LiteralPath $Case.Health | ConvertFrom-Json
+        if (& $Predicate $health) { return $health }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "Timed out waiting for health state in $($Case.Directory)."
 }
 
 function Wait-Process([System.Diagnostics.Process]$Process, [int]$Seconds = 30) {
@@ -93,7 +107,7 @@ try {
   $env:SOD_TEST_COUNTER = Join-Path $Root "duplicate-count"
   $duplicate = New-Case "duplicate"
   $first = Start-Case $duplicate 25
-  $null = Wait-State $duplicate { param($s) $s.processAlive -eq $true } 20
+  $null = Wait-Health $duplicate { param($h) $h.processAlive -eq $true } 20
   $second = Start-Case $duplicate 25
   Assert ((Wait-Process $second 10) -eq 0) "Duplicate supervisor launch did not return safely."
   $duplicateOutput = Get-Content -Raw -LiteralPath $second.OutputPath
