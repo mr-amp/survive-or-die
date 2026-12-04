@@ -15,6 +15,15 @@ $vm = $null
 $state = "unavailable"
 $generation = 0
 $adapterCount = -1
+$dvdDriveCount = -1
+$guestServiceInterfaceEnabled = $true
+$keyValuePairExchangeEnabled = $true
+$attachedDiskCount = -1
+$candidateInputDiskCount = 0
+$candidateOutputDiskCount = 0
+$candidateOutputReadOnly = $true
+$candidateInputHasParent = $true
+$candidateOutputHasParent = $true
 $dynamicMemory = $true
 $startupMemory = 0L
 $maximumMemory = 0L
@@ -24,6 +33,8 @@ $checkpointCount = -1
 $vmConfigurationPath = ""
 $vmConfigurationContained = $false
 $diskReports = @()
+$candidateInputs = @()
+$candidateOutputs = @()
 $hostFreeBytes = 0L
 $totalVirtualDiskMaximumBytes = 0L
 
@@ -62,6 +73,12 @@ try {
   $vmConfigurationContained = Test-ContainedPath $isolationRoot $vmConfigurationPath
   $adapters = @(Get-VMNetworkAdapter -VM $vm -ErrorAction Stop)
   $adapterCount = $adapters.Count
+  $dvdDriveCount = @(Get-VMDvdDrive -VM $vm -ErrorAction Stop).Count
+  $integrationServices = @(Get-VMIntegrationService -VM $vm -ErrorAction Stop)
+  $guestServiceInterface = @($integrationServices | Where-Object { $_.Name -eq "Guest Service Interface" })
+  $keyValuePairExchange = @($integrationServices | Where-Object { $_.Name -eq "Key-Value Pair Exchange" })
+  $guestServiceInterfaceEnabled = ($guestServiceInterface.Count -ne 1 -or [bool]$guestServiceInterface[0].Enabled)
+  $keyValuePairExchangeEnabled = ($keyValuePairExchange.Count -ne 1 -or [bool]$keyValuePairExchange[0].Enabled)
   $memory = Get-VMMemory -VM $vm -ErrorAction Stop
   $dynamicMemory = [bool]$memory.DynamicMemoryEnabled
   $startupMemory = [int64]$memory.Startup
@@ -71,6 +88,7 @@ try {
   $maximumCpuPercent = [int]$processor.Maximum
   $checkpointCount = @(Get-VMSnapshot -VM $vm -ErrorAction Stop).Count
   $disks = @(Get-VMHardDiskDrive -VM $vm -ErrorAction Stop)
+  $attachedDiskCount = $disks.Count
   $diskReports = @($disks | ForEach-Object {
     $vhd = Get-VHD -Path $_.Path -ErrorAction Stop
     [pscustomobject]@{
@@ -78,8 +96,18 @@ try {
       readOnly = [bool]$_.ReadOnly
       maximumBytes = [int64]$vhd.Size
       contained = Test-ContainedPath $isolationRoot ([string]$_.Path)
+      format = [string]$vhd.VhdFormat
+      type = [string]$vhd.VhdType
+      parentPath = [string]$vhd.ParentPath
     }
   })
+  $candidateInputs = @($diskReports | Where-Object { [System.IO.Path]::GetFileName($_.path) -eq "candidate-input.vhdx" })
+  $candidateOutputs = @($diskReports | Where-Object { [System.IO.Path]::GetFileName($_.path) -eq "candidate-output.vhdx" })
+  $candidateInputDiskCount = $candidateInputs.Count
+  $candidateOutputDiskCount = $candidateOutputs.Count
+  if ($candidateOutputs.Count -eq 1) { $candidateOutputReadOnly = [bool]$candidateOutputs[0].readOnly }
+  if ($candidateInputs.Count -eq 1) { $candidateInputHasParent = -not [string]::IsNullOrWhiteSpace($candidateInputs[0].parentPath) }
+  if ($candidateOutputs.Count -eq 1) { $candidateOutputHasParent = -not [string]::IsNullOrWhiteSpace($candidateOutputs[0].parentPath) }
   $totalVirtualDiskMaximumBytes = [int64](($diskReports | Measure-Object -Property maximumBytes -Sum).Sum)
   $drive = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" -ErrorAction Stop
   $hostFreeBytes = [int64]$drive.FreeSpace
@@ -91,6 +119,12 @@ try {
 Add-Check "vm_stopped_during_inspection" ($state -eq "Off")
 Add-Check "generation_2" ($generation -eq 2)
 Add-Check "no_virtual_network_adapters" ($adapterCount -eq 0)
+Add-Check "no_virtual_dvd_drives" ($dvdDriveCount -eq 0)
+Add-Check "guest_service_interface_disabled" ($guestServiceInterfaceEnabled -eq $false)
+Add-Check "key_value_pair_exchange_disabled" ($keyValuePairExchangeEnabled -eq $false)
+Add-Check "exact_candidate_disk_set" ($attachedDiskCount -eq 2 -and $candidateInputDiskCount -eq 1 -and $candidateOutputDiskCount -eq 1)
+Add-Check "candidate_disk_parent_chains_absent" ($candidateInputHasParent -eq $false -and $candidateOutputHasParent -eq $false)
+Add-Check "candidate_output_disk_writable" ($candidateOutputDiskCount -eq 1 -and $candidateOutputReadOnly -eq $false)
 Add-Check "dynamic_memory_disabled" ($dynamicMemory -eq $false)
 Add-Check "static_memory_configured" ($startupMemory -ge 1GB -and $startupMemory -le 8GB -and $maximumMemory -eq $startupMemory)
 Add-Check "hyperv_cpu_cap_configured" ($processorCount -ge 1 -and $processorCount -le 4 -and $maximumCpuPercent -gt 0 -and $maximumCpuPercent -le 50)
@@ -98,9 +132,9 @@ Add-Check "no_saved_checkpoints" ($checkpointCount -eq 0)
 Add-Check "host_disk_reserve" ($hostFreeBytes -ge 2GB)
 Add-Check "virtual_disk_capacity_fits_host_reserve" ($totalVirtualDiskMaximumBytes -gt 0 -and $totalVirtualDiskMaximumBytes -le 16GB -and ($hostFreeBytes - $totalVirtualDiskMaximumBytes) -ge 2GB)
 Add-Check "vm_configuration_confined_to_protected_root" $vmConfigurationContained
-Add-Check "virtual_disks_confined_and_bounded" ($diskReports.Count -ge 2 -and @($diskReports | Where-Object { -not $_.contained -or $_.maximumBytes -le 0 -or $_.maximumBytes -gt 16GB }).Count -eq 0)
-Add-Check "candidate_input_attached_read_only" (@($diskReports | Where-Object { [System.IO.Path]::GetFileName($_.path) -eq "candidate-input.vhdx" -and $_.readOnly }).Count -eq 1)
-Add-Check "bounded_candidate_output_disk" (@($diskReports | Where-Object { [System.IO.Path]::GetFileName($_.path) -eq "candidate-output.vhdx" -and $_.maximumBytes -le 1GB }).Count -eq 1)
+Add-Check "virtual_disks_confined_and_bounded_vhdx" ($diskReports.Count -eq 2 -and @($diskReports | Where-Object { -not $_.contained -or $_.maximumBytes -le 0 -or $_.maximumBytes -gt 16GB -or $_.format -ne "VHDX" }).Count -eq 0)
+Add-Check "candidate_input_attached_read_only" ($candidateInputDiskCount -eq 1 -and $candidateInputs[0].readOnly -and $candidateInputs[0].format -eq "VHDX")
+Add-Check "bounded_candidate_output_disk" ($candidateOutputDiskCount -eq 1 -and $candidateOutputs[0].maximumBytes -le 1GB -and $candidateOutputs[0].format -eq "VHDX")
 
 # Guest and watchdog enforcement need a trusted bootstrap and host runner. This
 # read-only inspector does not claim those controls merely because the VM shape
@@ -126,6 +160,15 @@ $report = [ordered]@{
   vmState = $state
   generation = $generation
   networkAdapterCount = $adapterCount
+  dvdDriveCount = $dvdDriveCount
+  guestServiceInterfaceEnabled = $guestServiceInterfaceEnabled
+  keyValuePairExchangeEnabled = $keyValuePairExchangeEnabled
+  attachedDiskCount = $attachedDiskCount
+  candidateInputDiskCount = $candidateInputDiskCount
+  candidateOutputDiskCount = $candidateOutputDiskCount
+  candidateOutputReadOnly = $candidateOutputReadOnly
+  candidateInputHasParent = $candidateInputHasParent
+  candidateOutputHasParent = $candidateOutputHasParent
   dynamicMemoryEnabled = $dynamicMemory
   startupMemoryBytes = [string]$startupMemory
   maximumMemoryBytes = [string]$maximumMemory

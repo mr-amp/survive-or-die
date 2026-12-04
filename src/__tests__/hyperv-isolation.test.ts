@@ -8,6 +8,15 @@ const observation: HyperVIsolationObservation = {
   vmState: "Off",
   generation: 2,
   networkAdapterCount: 0,
+  dvdDriveCount: 0,
+  guestServiceInterfaceEnabled: false,
+  keyValuePairExchangeEnabled: false,
+  attachedDiskCount: 2,
+  candidateInputDiskCount: 1,
+  candidateOutputDiskCount: 1,
+  candidateOutputReadOnly: false,
+  candidateInputHasParent: false,
+  candidateOutputHasParent: false,
   dynamicMemoryEnabled: false,
   startupMemoryBytes: 4 * 1024 ** 3,
   maximumMemoryBytes: 4 * 1024 ** 3,
@@ -80,6 +89,29 @@ describe("Hyper-V candidate isolation assessment", () => {
       "host_disk_reserve",
     ]));
     expect(result.candidateExecutionEnabled).toBe(false);
+  });
+
+  it("blocks host guest channels, removable media and extra or parented candidate disks", () => {
+    const result = assessHyperVIsolation({
+      ...observation,
+      dvdDriveCount: 1,
+      guestServiceInterfaceEnabled: true,
+      keyValuePairExchangeEnabled: true,
+      attachedDiskCount: 3,
+      candidateInputHasParent: true,
+      candidateOutputReadOnly: true,
+    });
+    const failed = result.hostConfigurationChecks.filter((check) => !check.passed).map((check) => check.check);
+    expect(failed).toEqual(expect.arrayContaining([
+      "no_virtual_dvd_drives",
+      "guest_service_interface_disabled",
+      "key_value_pair_exchange_disabled",
+      "exact_candidate_disk_set",
+      "candidate_disk_parent_chains_absent",
+      "candidate_output_disk_writable",
+    ]));
+    expect(result.candidateExecutionEnabled).toBe(false);
+    expect(result.activationEnabled).toBe(false);
   });
 
   it("rejects modified guest images, mounted live state and path traversal", () => {

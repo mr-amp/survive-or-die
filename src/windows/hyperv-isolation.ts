@@ -5,6 +5,15 @@ export interface HyperVIsolationObservation {
   vmState: string;
   generation: number;
   networkAdapterCount: number;
+  dvdDriveCount: number;
+  guestServiceInterfaceEnabled: boolean;
+  keyValuePairExchangeEnabled: boolean;
+  attachedDiskCount: number;
+  candidateInputDiskCount: number;
+  candidateOutputDiskCount: number;
+  candidateOutputReadOnly: boolean;
+  candidateInputHasParent: boolean;
+  candidateOutputHasParent: boolean;
   dynamicMemoryEnabled: boolean;
   startupMemoryBytes: number;
   maximumMemoryBytes: number;
@@ -77,6 +86,12 @@ export function assessHyperVIsolation(observation: HyperVIsolationObservation): 
   add("vm_stopped_during_inspection", observation.vmState === "Off");
   add("generation_2", observation.generation === 2);
   add("no_virtual_network_adapters", observation.networkAdapterCount === 0);
+  add("no_virtual_dvd_drives", observation.dvdDriveCount === 0);
+  add("guest_service_interface_disabled", observation.guestServiceInterfaceEnabled === false);
+  add("key_value_pair_exchange_disabled", observation.keyValuePairExchangeEnabled === false);
+  add("exact_candidate_disk_set", observation.attachedDiskCount === 2 && observation.candidateInputDiskCount === 1 && observation.candidateOutputDiskCount === 1);
+  add("candidate_disk_parent_chains_absent", observation.candidateInputHasParent === false && observation.candidateOutputHasParent === false);
+  add("candidate_output_disk_writable", observation.candidateOutputReadOnly === false);
   add("dynamic_memory_disabled", observation.dynamicMemoryEnabled === false);
   add("static_memory_within_limit", Number.isSafeInteger(observation.startupMemoryBytes) &&
     observation.startupMemoryBytes >= 1024 ** 3 && observation.startupMemoryBytes <= MAX_GUEST_MEMORY_BYTES &&

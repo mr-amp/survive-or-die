@@ -93,6 +93,9 @@ jobs:
       - name: Exercise Windows process supervisor failure recovery
         shell: pwsh
         run: .\scripts\windows\test-supervisor.ps1
+      - name: Exercise fail-closed Hyper-V VM inspector
+        shell: pwsh
+        run: .\scripts\windows\test-candidate-vm-inspector.ps1
       - name: Parse all installer and recovery scripts
         shell: pwsh
         run: |

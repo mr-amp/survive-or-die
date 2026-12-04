@@ -72,6 +72,9 @@ describe("authenticated dashboard business workflow", () => {
       }));
       writeFileSync(join(logsPath, "candidate-vm-isolation-readiness.json"), JSON.stringify({
         status: "blocked", vmName: "SOD-Candidate-fixture", checks: [{ check: "no_virtual_network_adapters", passed: true }],
+        dvdDriveCount: 1, guestServiceInterfaceEnabled: true, keyValuePairExchangeEnabled: false,
+        attachedDiskCount: 3, candidateInputDiskCount: 1, candidateOutputDiskCount: 1,
+        candidateOutputReadOnly: true, candidateInputHasParent: false, candidateOutputHasParent: true,
         candidateExecutionEnabled: true, activationEnabled: true,
       }));
       const opportunity = createBusinessOpportunity(db.raw, {
@@ -222,6 +225,9 @@ describe("authenticated dashboard business workflow", () => {
           attestationVerified: false, evidenceTrust: "untrusted_local_report" },
         candidateVm: { status: "blocked", candidateExecutionEnabled: false, activationEnabled: false,
           attestationVerified: false, evidenceTrust: "untrusted_local_report",
+          dvdDriveCount: 1, guestServiceInterfaceEnabled: true, keyValuePairExchangeEnabled: false,
+          attachedDiskCount: 3, candidateInputDiskCount: 1, candidateOutputDiskCount: 1,
+          candidateOutputReadOnly: true, candidateInputHasParent: false, candidateOutputHasParent: true,
           checks: [{ check: "no_virtual_network_adapters", passed: true }] },
       });
       expect(isolationBody.report.blockers).toEqual([]);
