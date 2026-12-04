@@ -68,7 +68,7 @@ describe("authenticated dashboard business workflow", () => {
       }));
       writeFileSync(join(logsPath, "self-mod-isolation-readiness.json"), JSON.stringify({
         detectedAt: "2026-11-25T00:00:00.000Z", operatingSystem: "Windows", edition: "Professional",
-        readyForOwnerReview: true, candidateExecutionEnabled: true, blockers: [],
+        readyForOwnerReview: true, candidateExecutionEnabled: true, blockers: "forged untrusted value",
       }));
       writeFileSync(join(logsPath, "candidate-vm-isolation-readiness.json"), JSON.stringify({
         status: "blocked", vmName: "SOD-Candidate-fixture", checks: [{ check: "no_virtual_network_adapters", passed: true }],
@@ -215,12 +215,17 @@ describe("authenticated dashboard business workflow", () => {
       expect((await fetch(isolationPath)).status).toBe(401);
       const isolationResponse = await fetch(isolationPath, { headers: { Authorization: `Bearer ${token}` } });
       expect(isolationResponse.status).toBe(200);
-      expect(await isolationResponse.json()).toMatchObject({
+      const isolationBody = await isolationResponse.json() as any;
+      expect(isolationBody).toMatchObject({
         executionEnabled: false,
-        report: { operatingSystem: "Windows", readyForOwnerReview: true, candidateExecutionEnabled: false },
+        report: { operatingSystem: "Windows", candidateExecutionEnabled: false, activationEnabled: false,
+          attestationVerified: false, evidenceTrust: "untrusted_local_report" },
         candidateVm: { status: "blocked", candidateExecutionEnabled: false, activationEnabled: false,
+          attestationVerified: false, evidenceTrust: "untrusted_local_report",
           checks: [{ check: "no_virtual_network_adapters", passed: true }] },
       });
+      expect(isolationBody.report.blockers).toEqual([]);
+      expect(isolationBody.report.hostPrerequisitesDetected).toBe(false);
       const unauthorizedPreparation = await fetch(`${selfImprovementsPath}/${selfChange.id}/prepare-workspace`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
       });

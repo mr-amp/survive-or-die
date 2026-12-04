@@ -485,7 +485,7 @@ async function refresh(){try{const data=await api("/api/status");const localOps=
 function renderLocalOperations(data){const s=data.supervisor||{};const h=data.runtimeHealth||{};const b=data.backup||{};const u=data.update||{};const supervisor=s.ownerStop?"owner stop is active":s.status==="unknown"?"no supervisor state recorded":"recovery failures "+(s.failures??"unknown")+"/5";const retry=s.nextAttemptAtUtc?" · next retry "+s.nextAttemptAtUtc:"";const backup=b.configured?b.frequency+" at "+b.scheduledTime+" · retain "+b.retentionCount:"not configured";const last=b.verified?"last verified "+(b.archiveName||"archive")+" · "+(b.lastCompletedAtUtc||"time unavailable"):"last result "+b.lastStatus+(b.error?" · "+b.error:"");const health=h.state+" · process "+(h.processAlive?"running":"not confirmed")+" · dashboard "+(h.dashboardResponsive?"responsive":"not confirmed")+" · Ollama "+(h.ollamaAvailable?"available":"unavailable or not checked")+" · free disk "+(h.availableDiskBytes||"unknown")+" bytes · free RAM "+(h.availableMemoryBytes===null||h.availableMemoryBytes===undefined?"unknown":Math.round(h.availableMemoryBytes/1048576)+" MB")+(h.memoryPressure?" · memory pressure":"");byId("localOperations").textContent="Supervisor: "+supervisor+retry+" · last exit "+(s.lastExitCode??"unknown")+"\nRuntime health: "+health+"\nScheduled backups: "+backup+"\nBackup health: "+last+"\nUpdate: "+u.status+" · activation disabled · candidate execution disabled\nUpdate blockers: "+((u.blockers||[]).join(", ")||"no update state")+"\nStatus is read-only; this is not physical Windows acceptance."}
 function renderTaskHistory(data){addRows("taskHistory",data.items||[],task=>task.title+" · "+task.status,task=>(task.goalTitle?"Goal: "+task.goalTitle+" · ":"")+(task.completedAt||task.startedAt||task.createdAt)+" · retries "+task.retryCount+"/"+task.maxRetries+"\n"+(task.result?.output||"No task result was recorded."))}
 function renderResourceHistory(data){const list=byId("resourceHistory");list.replaceChildren();const samples=(data.samples||[]).slice(-24).reverse();if(!samples.length){const item=document.createElement("li");item.className="item muted";item.textContent="No scheduled resource samples have been recorded yet.";list.append(item);return}for(const sample of samples){const item=document.createElement("li");item.className="item";const mb=(bytes)=>bytes===null||bytes===undefined?"unknown":Math.round(bytes/1048576)+" MB";item.textContent=sample.sampledAt+" · process RAM "+mb(sample.processRssBytes)+" · free system RAM "+mb(sample.availableMemoryBytes)+" / "+mb(sample.totalMemoryBytes)+" · CPU "+(sample.processCpuPercentOneCore??"unknown")+"%";list.append(item)}}
-function renderIsolationReadiness(payload){const sections=[];const report=payload?.report;if(report){sections.push("Host readiness · "+report.detectedAt+" · "+report.operatingSystem+" ("+report.edition+", build "+report.build+")\nPrerequisites: "+(report.hostPrerequisitesDetected?"detected":"blocked or incomplete")+". Candidate execution: disabled.\nBlockers: "+((report.blockers||[]).join(", ")||"none reported")+"\n"+(report.note||"Host detection is not a security attestation."))}else{sections.push("No owner host-readiness report recorded. On Windows, run scripts\\windows\\inspect-self-mod-isolation.ps1.")}const vmReport=payload?.candidateVm;if(vmReport){const checks=(vmReport.checks||[]).map(x=>(x.passed?"PASS ":"BLOCK ")+x.check).join("\n");sections.push("Candidate VM · "+vmReport.vmName+" · state "+vmReport.vmState+" · generation "+vmReport.generation+" · adapters "+vmReport.networkAdapterCount+" · static RAM "+vmReport.startupMemoryBytes+" bytes · processors "+vmReport.processorCount+" · CPU cap "+vmReport.maximumCpuPercent+"%\nChecks:\n"+(checks||"No VM configuration checks recorded.")+"\nBlockers: "+((vmReport.blockers||[]).join(", ")||"none reported")+"\nCandidate execution and update activation: disabled.\n"+(vmReport.note||"VM configuration checks do not prove an OS security boundary."))}else{sections.push("No candidate VM inspection recorded. Run scripts\\windows\\inspect-candidate-vm.ps1 only after a stopped VM has been prepared.")}byId("isolationReadiness").textContent=sections.join("\n\n")+"\n\nCandidate execution and update activation remain disabled.";}
+function renderIsolationReadiness(payload){const sections=[];const report=payload?.report;if(report){sections.push("Host readiness · "+report.detectedAt+" · "+report.operatingSystem+" ("+report.edition+", build "+report.build+")\nPrerequisites: "+(report.hostPrerequisitesDetected?"detected":"blocked or incomplete")+". Candidate execution: disabled. Evidence: untrusted local report; no attestation verified.\nBlockers: "+((report.blockers||[]).join(", ")||"none reported")+"\n"+(report.note||"Host detection is not a security attestation."))}else{sections.push("No owner host-readiness report recorded. On Windows, run scripts\\windows\\inspect-self-mod-isolation.ps1.")}const vmReport=payload?.candidateVm;if(vmReport){const checks=(vmReport.checks||[]).map(x=>((x.passed?"REPORTED PASS":"REPORTED BLOCK")+" (untrusted) "+x.check)).join("\n");sections.push("Candidate VM · "+vmReport.vmName+" · state "+vmReport.vmState+" · generation "+vmReport.generation+" · adapters "+vmReport.networkAdapterCount+" · static RAM "+vmReport.startupMemoryBytes+" bytes · processors "+vmReport.processorCount+" · CPU cap "+vmReport.maximumCpuPercent+"%\nChecks:\n"+(checks||"No VM checks recorded.")+"\nBlockers: "+((vmReport.blockers||[]).join(", ")||"none reported")+"\nCandidate execution and update activation: disabled. Evidence: untrusted local report; no OS isolation attestation verified.\n"+(vmReport.note||"VM configuration checks do not prove an OS security boundary."))}else{sections.push("No candidate VM inspection recorded. Run scripts\\windows\\inspect-candidate-vm.ps1 only after a stopped VM has been prepared.")}byId("isolationReadiness").textContent=sections.join("\n\n")+"\n\nCandidate execution and update activation remain disabled.";}
 function renderSelfImprovements(items){
  const list=byId("selfImprovements");list.replaceChildren();
  if(!items.length){const li=document.createElement("li");li.className="item muted";li.textContent="No proposals recorded.";list.append(li);return}
@@ -651,7 +651,24 @@ export function startDashboardServer(options: DashboardServerOptions): Dashboard
           if (reportStat.isFile() && !reportStat.isSymbolicLink() && reportStat.size <= 16 * 1024) {
             const parsed: unknown = JSON.parse(fs.readFileSync(reportPath, "utf8"));
             if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              report = { ...(parsed as Record<string, unknown>), candidateExecutionEnabled: false };
+              const value = parsed as Record<string, unknown>;
+              const text = (item: unknown, max: number) => typeof item === "string" && item.length <= max ? item : null;
+              const blockers = Array.isArray(value.blockers) ? value.blockers.slice(0, 32)
+                .flatMap((item) => { const blocker = text(item, 120); return blocker ? [blocker] : []; }) : [];
+              report = {
+                format: 1,
+                detectedAt: text(value.detectedAt, 40),
+                operatingSystem: text(value.operatingSystem, 100),
+                edition: text(value.edition, 80),
+                build: text(value.build, 40),
+                hostPrerequisitesDetected: value.hostPrerequisitesDetected === true,
+                blockers,
+                note: "Untrusted local observations only. This report is not an OS isolation attestation.",
+                candidateExecutionEnabled: false,
+                activationEnabled: false,
+                attestationVerified: false,
+                evidenceTrust: "untrusted_local_report",
+              };
             }
           }
         } catch (error) {
@@ -666,7 +683,35 @@ export function startDashboardServer(options: DashboardServerOptions): Dashboard
           if (candidateVmStat.isFile() && !candidateVmStat.isSymbolicLink() && candidateVmStat.size <= 16 * 1024) {
             const parsed: unknown = JSON.parse(fs.readFileSync(candidateVmReportPath, "utf8"));
             if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              candidateVm = { ...(parsed as Record<string, unknown>), candidateExecutionEnabled: false, activationEnabled: false };
+              const value = parsed as Record<string, unknown>;
+              const text = (item: unknown, max: number) => typeof item === "string" && item.length <= max ? item : null;
+              const finite = (item: unknown) => typeof item === "number" && Number.isFinite(item) ? item : null;
+              const checks = Array.isArray(value.checks) ? value.checks.slice(0, 32).flatMap((item) => {
+                if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+                const check = item as Record<string, unknown>;
+                const name = text(check.check, 120);
+                return name ? [{ check: name, passed: check.passed === true }] : [];
+              }) : [];
+              const blockers = Array.isArray(value.blockers) ? value.blockers.slice(0, 32)
+                .flatMap((item) => { const blocker = text(item, 120); return blocker ? [blocker] : []; }) : [];
+              candidateVm = {
+                format: 1,
+                status: "blocked",
+                vmName: text(value.vmName, 100),
+                vmState: text(value.vmState, 40),
+                generation: finite(value.generation),
+                networkAdapterCount: finite(value.networkAdapterCount),
+                startupMemoryBytes: finite(value.startupMemoryBytes),
+                processorCount: finite(value.processorCount),
+                maximumCpuPercent: finite(value.maximumCpuPercent),
+                checks,
+                blockers,
+                note: "Untrusted local observations only. This report is not an OS isolation attestation.",
+                candidateExecutionEnabled: false,
+                activationEnabled: false,
+                attestationVerified: false,
+                evidenceTrust: "untrusted_local_report",
+              };
             }
           }
         } catch (error) {
