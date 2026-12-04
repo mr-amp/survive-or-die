@@ -124,6 +124,9 @@ try {
   Invoke-BackupScript @("-Action", "verify", "-BackupPath", $preUpdateArchive, "-PassphraseFile", $passphrasePath, "-NonInteractive")
   & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $scheduleScript -Action preupdate -CandidateId $candidateId -BaselineVersion "acceptance-baseline-1"
   if ($LASTEXITCODE -eq 0) { throw "Duplicate pre-update backup unexpectedly overwrote a candidate-bound recovery archive." }
+  # The nonzero process code above is the expected duplicate refusal. Clear it
+  # so pwsh -File reports this acceptance script's own successful completion.
+  $global:LASTEXITCODE = 0
   if ((Get-FileHash -Algorithm SHA256 -LiteralPath $preUpdateArchive).Hash.ToLowerInvariant() -ne $receipt.archiveSha256) {
     throw "Duplicate pre-update request changed the existing recovery archive."
   }

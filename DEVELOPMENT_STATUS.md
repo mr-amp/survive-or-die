@@ -2,11 +2,17 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 28 — bind backup gate to exact candidate; correct Windows acceptance exit status (4 December 2026)
+
+- Readiness now rejects a backup receipt for another candidate even when the baseline and archive digest are otherwise valid. This closes the gap between candidate-bound receipt display and update-lifecycle evaluation.
+- The hosted Windows run for Mission 27 successfully created, authenticated and hashed the encrypted pre-update archive, rejected the duplicate request, and preserved scheduled retention. The job nevertheless failed because the expected nonzero duplicate-process exit code remained in PowerShell's automatic variable and became the acceptance script's exit status. The test now clears that expected code only after asserting duplicate refusal.
+- Focused lifecycle/dashboard tests (15 total), typecheck, build and whitespace checks passed before this correction. Full regression and a fresh exact-commit Windows CI run are pending. Execution and activation remain disabled; no score changes are claimed.
+
 ## Mission 27 — candidate-bound encrypted pre-update backup (4 December 2026)
 
 - Added a `preupdate` action to the existing Windows backup manager. It requires a canonical candidate ULID and bounded baseline version, takes an online SQLite snapshot using the existing DPAPI-protected encryption flow, verifies the encrypted archive, records its SHA-256 and an exact candidate/baseline receipt, and stores it outside the normal scheduled retention directory. It refuses duplicate candidates, symlinked health records and interrupted partial archives; it never overwrites or prunes update backups.
 - The dashboard now shows the receipt only as verified for update readiness when candidate ID and baseline both match. A mismatch fails the backup gate. The dashboard does not reverify the encrypted archive; this remains a record from the backup helper, not an independent attestation or permission to activate.
-- Disposable Windows acceptance now covers real archive creation/verification, candidate receipt and digest, duplicate-request rejection, and preservation from scheduled retention. Linux frozen install, typecheck, build, all 14 offline groups across 79 files, focused dashboard/update/approval tests, 124 security-filter tests, 38 financial-filter tests, both dependency audits and `git diff --check` passed. The PowerShell/DPAPI end-to-end test still awaits hosted Windows CI.
+- Disposable Windows acceptance now covers real archive creation/verification, candidate receipt and digest, duplicate-request rejection, and preservation from scheduled retention. Linux frozen install, typecheck, build, all 14 offline groups across 79 files, focused dashboard/update/approval tests, 124 security-filter tests, 38 financial-filter tests, both dependency audits and `git diff --check` passed. Hosted run `47409168487` reached and passed archive creation, authentication, exact receipt hash, duplicate refusal and scheduled-retention checks; the Windows job failed only because the expected duplicate refusal left a nonzero exit code for the harness process. Mission 28 corrects the harness and awaits a fresh Windows run.
 - No completion score changes: the helper is not yet invoked by an update transaction, and version switching and automatic rollback are still absent.
 
 ## Mission 26 — durable exact-candidate update approval (4 December 2026)

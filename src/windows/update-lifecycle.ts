@@ -26,6 +26,7 @@ export interface ExactUpdateApproval {
 }
 
 export interface VerifiedPreUpdateBackup {
+  candidateId: string;
   baselineVersion: string;
   archiveSha256: string;
   verified: boolean;
@@ -192,7 +193,8 @@ export function evaluateUpdateReadiness(input: {
   }
   const backupCreatedAt = backup ? parseUtcTimestamp(backup.createdAt) : Number.NaN;
   const approvalTime = approval ? parseUtcTimestamp(approval.approvedAt) : Number.NaN;
-  if (!backup || !backup.verified || !SHA256.test(backup.archiveSha256) || backup.baselineVersion !== currentVersion ||
+  if (!backup || !backup.verified || backup.candidateId !== candidate.candidateId ||
+      !SHA256.test(backup.archiveSha256) || backup.baselineVersion !== currentVersion ||
       !Number.isFinite(backupCreatedAt) || !Number.isFinite(nowMs) || backupCreatedAt > nowMs ||
       (Number.isFinite(approvalTime) && backupCreatedAt < approvalTime)) blockers.push("verified_pre_update_backup_missing");
   const isolationChecks: Array<keyof IsolationAcceptance> = [

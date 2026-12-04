@@ -32,6 +32,7 @@ const approval = (): ExactUpdateApproval => ({
   expiresAt: "2026-12-04T13:00:00.000Z",
 });
 const backup: VerifiedPreUpdateBackup = {
+  candidateId: candidate.candidateId,
   baselineVersion: "base-1", archiveSha256: "c".repeat(64), verified: true, createdAt: "2026-12-04T11:50:00.000Z",
 };
 function evaluate(overrides: Partial<Parameters<typeof evaluateUpdateReadiness>[0]> = {}) {
@@ -116,6 +117,12 @@ describe("exact owner-approved update readiness", () => {
     expect(result.blockers).toContain("verified_pre_update_backup_missing");
     expect(result.blockers).toContain("isolation_cpuLimited_unverified");
     expect(result.blockers).toContain("isolation_networkDenied_unverified");
+  });
+
+  it("rejects a verified backup for a different candidate on the same baseline", () => {
+    const result = evaluate({ backup: { ...backup, candidateId: "01KBF5A7W1E3H5J7M9N2P4QT" } });
+    expect(result.blockers).toContain("verified_pre_update_backup_missing");
+    expect(result.activationAllowed).toBe(false);
   });
 
   it("never enables activation or candidate execution in this build", () => {
