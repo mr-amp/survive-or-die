@@ -2,12 +2,17 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
-## Mission 24 — terminate the managed app when health monitoring fails (4 December 2026)
+## Mission 24 — continuous monitor failure containment and dashboard reporting (4 December 2026)
 
-- Health sampling and health-record writes now fail closed. If disk, memory, stop-marker, probe, or status-file handling throws while the app is running, the monitor requests process-tree termination and uses a direct-child fallback. It reports a health-monitor failure instead of exiting silently and leaving the child unmanaged.
-- Fatal shutdown confirms child exit with bounded waits and a second termination attempt. The final status reports `processAlive: true` and `process_termination_failed` if the child does not confirm exit; it no longer claims success just because a termination request was sent. Failure to write the final status is logged while preserving the shutdown result.
-- Added regressions for disk-sensor failure and an unsafe health-status path. Focused Windows monitor tests (8), TypeScript, production build, JavaScript syntax, and `git diff --check` passed locally. Hosted run `47400577284` passed the exact monitor-only checkpoint `50cdd4d1cbbc843b03624d80bee128c0a0e90cf2` across Node 20/22, Windows Server 2025, all 14 offline groups, security and financial filters, and dependency audits.
-- The authenticated local-operations endpoint and dashboard now preserve and display fresh `health_monitor_failure` and `process_termination_failed` states with a bounded diagnostic, instead of reducing them to generic stale health. Dashboard payload tests (5) and all 14 local offline groups (79 files) pass on this integration; its exact hosted run is pending.
+- Health sampling and health-record writes fail closed. If disk, memory, stop-marker, probe or status-file handling throws while the app is running, the monitor requests process-tree termination and uses a direct-child fallback. It confirms child exit with bounded waits and another termination attempt; if exit remains unconfirmed, status stays `processAlive: true` with `process_termination_failed`. It never treats a termination request as proof the process stopped.
+- The authenticated operations endpoint and dashboard preserve fresh `health_monitor_failure` and `process_termination_failed` states and show a bounded diagnostic. Regressions cover disk-sensor failure, unsafe status paths and dashboard status rendering.
+- Local verification: monitor tests (8), dashboard tests (5), typecheck, production build, 14 offline groups (79 files), security (124), financial (38) and `git diff --check` passed. Hosted run `47402385050` passed on exact monitor/dashboard checkpoint `324815b24319591c37528230e9682ca7ce098440`: Node 20/22, Windows Server 2025, all offline/security/financial suites and full/production dependency audits.
+- No scored requirement moved. The monitor still needs target laptop acceptance. Candidate execution and update activation remain disabled.
+
+## Mission 25 — use the trusted Windows termination utility path (4 December 2026)
+
+- The process monitor now resolves `taskkill.exe` from `%SystemRoot%\\System32` (or `%WINDIR%\\System32`), verifies that the file exists and invokes it by absolute path. If the Windows system directory or utility is unavailable, it falls back to direct-child termination instead of resolving a same-named executable through `PATH`.
+- Focused monitor tests (8), TypeScript, production build, security (124), financial (38) and `git diff --check` passed locally after this change. The full offline suite passed on the immediately preceding dashboard checkpoint. Hosted Windows verification of the new absolute-path owner-stop/failure-recovery path is pending. No completion score changes are claimed.
 
 ## Mission 23 — fail closed on unsigned isolation claims (4 December 2026)
 

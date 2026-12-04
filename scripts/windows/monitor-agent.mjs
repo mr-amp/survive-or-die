@@ -15,7 +15,11 @@ async function terminateProcessTree(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32') {
     try {
-      await execFile('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+      const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+      if (!systemRoot) throw new Error('Windows system directory is unavailable.');
+      const taskkillPath = resolve(systemRoot, 'System32', 'taskkill.exe');
+      if (!existsSync(taskkillPath)) throw new Error('Windows taskkill utility is unavailable in System32.');
+      await execFile(taskkillPath, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
       return;
     } catch { /* fall back to terminating the direct child */ }
   }
