@@ -111,7 +111,7 @@ try {
     @{ Name = "unconfined-iso"; ExpectedFailure = @("single_confined_candidate_input_iso") },
     @{ Name = "guest-service"; ExpectedFailure = @("guest_service_interface_disabled") },
     @{ Name = "key-value-exchange"; ExpectedFailure = @("key_value_pair_exchange_disabled") },
-    @{ Name = "extra-disk"; ExpectedFailure = @("exact_candidate_disk_set", "virtual_disks_confined_and_bounded_vhdx") },
+    @{ Name = "extra-disk"; ExpectedFailure = @("exact_guest_work_and_output_disk_set", "virtual_disks_confined_and_bounded_vhdx") },
     @{ Name = "readonly-work"; ExpectedFailure = @("guest_work_disk_writable") },
     @{ Name = "readonly-output"; ExpectedFailure = @("candidate_output_disk_writable") },
     @{ Name = "unconfined-parent"; ExpectedFailure = @("guest_work_parent_confined_and_output_unparented", "guest_work_disk_uses_confined_base") }
