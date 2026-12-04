@@ -6,13 +6,19 @@ export interface HyperVIsolationObservation {
   generation: number;
   networkAdapterCount: number;
   dvdDriveCount: number;
+  candidateInputIsoCount: number;
+  candidateInputIsoConfined: boolean;
+  candidateInputIsoBytes: number;
+  candidateInputIsoSha256: string;
   guestServiceInterfaceEnabled: boolean;
   keyValuePairExchangeEnabled: boolean;
   attachedDiskCount: number;
-  candidateInputDiskCount: number;
+  guestWorkingDiskCount: number;
   candidateOutputDiskCount: number;
   candidateOutputReadOnly: boolean;
-  candidateInputHasParent: boolean;
+  guestWorkingParentConfined: boolean;
+  guestWorkingDiskType: string;
+  guestBaseImageBytes: number;
   candidateOutputHasParent: boolean;
   dynamicMemoryEnabled: boolean;
   startupMemoryBytes: number;
@@ -86,11 +92,16 @@ export function assessHyperVIsolation(observation: HyperVIsolationObservation): 
   add("vm_stopped_during_inspection", observation.vmState === "Off");
   add("generation_2", observation.generation === 2);
   add("no_virtual_network_adapters", observation.networkAdapterCount === 0);
-  add("no_virtual_dvd_drives", observation.dvdDriveCount === 0);
+  add("single_read_only_candidate_iso_attached", observation.dvdDriveCount === 1 && observation.candidateInputIsoCount === 1 &&
+    observation.candidateInputIsoConfined === true && Number.isSafeInteger(observation.candidateInputIsoBytes) &&
+    observation.candidateInputIsoBytes > 0 && observation.candidateInputIsoBytes <= 1024 ** 3 &&
+    HASH.test(observation.candidateInputIsoSha256));
   add("guest_service_interface_disabled", observation.guestServiceInterfaceEnabled === false);
   add("key_value_pair_exchange_disabled", observation.keyValuePairExchangeEnabled === false);
-  add("exact_candidate_disk_set", observation.attachedDiskCount === 2 && observation.candidateInputDiskCount === 1 && observation.candidateOutputDiskCount === 1);
-  add("candidate_disk_parent_chains_absent", observation.candidateInputHasParent === false && observation.candidateOutputHasParent === false);
+  add("exact_guest_work_and_output_disk_set", observation.attachedDiskCount === 2 && observation.guestWorkingDiskCount === 1 && observation.candidateOutputDiskCount === 1);
+  add("guest_work_parent_confined_and_output_unparented", observation.guestWorkingParentConfined === true &&
+    observation.guestWorkingDiskType === "Differencing" && Number.isSafeInteger(observation.guestBaseImageBytes) &&
+    observation.guestBaseImageBytes > 0 && observation.guestBaseImageBytes <= MAX_GUEST_DISK_BYTES && observation.candidateOutputHasParent === false);
   add("candidate_output_disk_writable", observation.candidateOutputReadOnly === false);
   add("dynamic_memory_disabled", observation.dynamicMemoryEnabled === false);
   add("static_memory_within_limit", Number.isSafeInteger(observation.startupMemoryBytes) &&

@@ -8,14 +8,20 @@ const observation: HyperVIsolationObservation = {
   vmState: "Off",
   generation: 2,
   networkAdapterCount: 0,
-  dvdDriveCount: 0,
+  dvdDriveCount: 1,
+  candidateInputIsoCount: 1,
+  candidateInputIsoConfined: true,
+  candidateInputIsoBytes: 1024,
+  candidateInputIsoSha256: "c".repeat(64),
   guestServiceInterfaceEnabled: false,
   keyValuePairExchangeEnabled: false,
   attachedDiskCount: 2,
-  candidateInputDiskCount: 1,
+  guestWorkingDiskCount: 1,
   candidateOutputDiskCount: 1,
   candidateOutputReadOnly: false,
-  candidateInputHasParent: false,
+  guestWorkingParentConfined: true,
+  guestWorkingDiskType: "Differencing",
+  guestBaseImageBytes: 2 * 1024 ** 3,
   candidateOutputHasParent: false,
   dynamicMemoryEnabled: false,
   startupMemoryBytes: 4 * 1024 ** 3,
@@ -28,7 +34,7 @@ const observation: HyperVIsolationObservation = {
   protectedRoot: root,
   vmConfigurationPath: path.join(root, "runs", "fixture", "vm"),
   baseImagePath: path.join(root, "images", "guest.vhdx"),
-  candidateMediaPath: path.join(root, "runs", "fixture", "candidate.vhdx"),
+  candidateMediaPath: path.join(root, "runs", "fixture", "candidate-input.iso"),
   outputDiskPath: path.join(root, "runs", "fixture", "output.vhdx"),
   guestImageExpectedSha256: "a".repeat(64),
   guestImageObservedSha256: "a".repeat(64),
@@ -91,27 +97,39 @@ describe("Hyper-V candidate isolation assessment", () => {
     expect(result.candidateExecutionEnabled).toBe(false);
   });
 
-  it("blocks host guest channels, removable media and extra or parented candidate disks", () => {
+  it("blocks host guest channels, extra media/disks and unsafe guest disk parentage", () => {
     const result = assessHyperVIsolation({
       ...observation,
-      dvdDriveCount: 1,
+      dvdDriveCount: 2,
       guestServiceInterfaceEnabled: true,
       keyValuePairExchangeEnabled: true,
       attachedDiskCount: 3,
-      candidateInputHasParent: true,
+      candidateInputIsoCount: 2,
+      candidateInputIsoConfined: false,
+      guestWorkingParentConfined: false,
       candidateOutputReadOnly: true,
     });
     const failed = result.hostConfigurationChecks.filter((check) => !check.passed).map((check) => check.check);
     expect(failed).toEqual(expect.arrayContaining([
-      "no_virtual_dvd_drives",
+      "single_read_only_candidate_iso_attached",
       "guest_service_interface_disabled",
       "key_value_pair_exchange_disabled",
-      "exact_candidate_disk_set",
-      "candidate_disk_parent_chains_absent",
+      "exact_guest_work_and_output_disk_set",
+      "guest_work_parent_confined_and_output_unparented",
       "candidate_output_disk_writable",
     ]));
     expect(result.candidateExecutionEnabled).toBe(false);
     expect(result.activationEnabled).toBe(false);
+  });
+
+  it("requires a bounded differencing workspace and parentless base image", () => {
+    const result = assessHyperVIsolation({
+      ...observation,
+      guestWorkingDiskType: "Dynamic",
+      guestBaseImageBytes: 17 * 1024 ** 3,
+    });
+    expect(result.hostConfigurationChecks.find((check) => check.check === "guest_work_parent_confined_and_output_unparented")?.passed).toBe(false);
+    expect(result.candidateExecutionEnabled).toBe(false);
   });
 
   it("rejects modified guest images, mounted live state and path traversal", () => {

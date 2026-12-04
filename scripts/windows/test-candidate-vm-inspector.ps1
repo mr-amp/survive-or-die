@@ -10,10 +10,14 @@ $global:SOD_INSPECTOR_SCENARIO = "baseline"
 $isolationRoot = Join-Path $root ".automaton\isolation"
 $vmRoot = Join-Path $isolationRoot "fixture"
 $null = New-Item -ItemType Directory -Force -Path $vmRoot
-$inputDisk = Join-Path $vmRoot "candidate-input.vhdx"
+$baseDisk = Join-Path $vmRoot "guest-base.vhdx"
+$workDisk = Join-Path $vmRoot "guest-work.vhdx"
+$inputIso = Join-Path $vmRoot "candidate-input.iso"
 $outputDisk = Join-Path $vmRoot "candidate-output.vhdx"
 $extraDisk = Join-Path $vmRoot "candidate-extra.vhdx"
-[System.IO.File]::WriteAllBytes($inputDisk, [byte[]]@(1))
+[System.IO.File]::WriteAllBytes($baseDisk, [byte[]]@(0))
+[System.IO.File]::WriteAllBytes($workDisk, [byte[]]@(1))
+[System.IO.File]::WriteAllBytes($inputIso, [byte[]]@(4, 5, 6))
 [System.IO.File]::WriteAllBytes($outputDisk, [byte[]]@(2))
 [System.IO.File]::WriteAllBytes($extraDisk, [byte[]]@(3))
 $env:SystemDrive = "C:"
@@ -41,8 +45,10 @@ function Get-VMNetworkAdapter {
 function Get-VMDvdDrive {
   [CmdletBinding()]
   param($VM)
-  if ($global:SOD_INSPECTOR_SCENARIO -eq "dvd") { return ,@([pscustomobject]@{ Name = "DVD" }) }
-  return @()
+  $drives = @([pscustomobject]@{ Name = "DVD"; Path = $inputIso })
+  if ($global:SOD_INSPECTOR_SCENARIO -eq "extra-dvd") { $drives += [pscustomobject]@{ Name = "DVD 2"; Path = $inputIso } }
+  if ($global:SOD_INSPECTOR_SCENARIO -eq "unconfined-iso") { $drives[0].Path = Join-Path $root "outside.iso" }
+  return $drives
 }
 function Get-VMIntegrationService {
   [CmdletBinding()]
@@ -73,8 +79,9 @@ function Get-VMHardDiskDrive {
   [CmdletBinding()]
   param($VM)
   $outputReadOnly = $global:SOD_INSPECTOR_SCENARIO -eq "readonly-output"
+  $workReadOnly = $global:SOD_INSPECTOR_SCENARIO -eq "readonly-work"
   $disks = @(
-    [pscustomobject]@{ Path = $inputDisk; ReadOnly = $true },
+    [pscustomobject]@{ Path = $workDisk; ReadOnly = $workReadOnly },
     [pscustomobject]@{ Path = $outputDisk; ReadOnly = $outputReadOnly }
   )
   if ($global:SOD_INSPECTOR_SCENARIO -eq "extra-disk") { $disks += [pscustomobject]@{ Path = $extraDisk; ReadOnly = $false } }
@@ -83,9 +90,11 @@ function Get-VMHardDiskDrive {
 function Get-VHD {
   [CmdletBinding()]
   param([string]$Path)
-  $parent = if ($Path -eq $inputDisk -and $global:SOD_INSPECTOR_SCENARIO -eq "parented-input") { Join-Path $vmRoot "untrusted-parent.vhdx" } else { "" }
-  $size = if ($Path -eq $inputDisk) { 2GB } else { 512MB }
-  [pscustomobject]@{ Size = $size; VhdFormat = "VHDX"; VhdType = "Dynamic"; ParentPath = $parent }
+  $parent = if ($Path -eq $workDisk) { $baseDisk } else { "" }
+  if ($Path -eq $workDisk -and $global:SOD_INSPECTOR_SCENARIO -eq "unconfined-parent") { $parent = Join-Path $root "untrusted-parent.vhdx" }
+  $size = if ($Path -eq $workDisk) { 2GB } else { 512MB }
+  $type = if ($Path -eq $workDisk) { "Differencing" } else { "Dynamic" }
+  [pscustomobject]@{ Size = $size; VhdFormat = "VHDX"; VhdType = $type; ParentPath = $parent }
 }
 function Get-CimInstance {
   [CmdletBinding()]
@@ -98,12 +107,14 @@ $reportPath = Join-Path $root ".automaton\logs\candidate-vm-isolation-readiness.
 try {
   $cases = @(
     @{ Name = "baseline"; ExpectedFailure = @() },
-    @{ Name = "dvd"; ExpectedFailure = @("no_virtual_dvd_drives") },
+    @{ Name = "extra-dvd"; ExpectedFailure = @("single_confined_candidate_input_iso") },
+    @{ Name = "unconfined-iso"; ExpectedFailure = @("single_confined_candidate_input_iso") },
     @{ Name = "guest-service"; ExpectedFailure = @("guest_service_interface_disabled") },
     @{ Name = "key-value-exchange"; ExpectedFailure = @("key_value_pair_exchange_disabled") },
     @{ Name = "extra-disk"; ExpectedFailure = @("exact_candidate_disk_set", "virtual_disks_confined_and_bounded_vhdx") },
+    @{ Name = "readonly-work"; ExpectedFailure = @("guest_work_disk_writable") },
     @{ Name = "readonly-output"; ExpectedFailure = @("candidate_output_disk_writable") },
-    @{ Name = "parented-input"; ExpectedFailure = @("candidate_disk_parent_chains_absent") }
+    @{ Name = "unconfined-parent"; ExpectedFailure = @("guest_work_parent_confined_and_output_unparented", "guest_work_disk_uses_confined_base") }
   )
   foreach ($case in $cases) {
     $global:SOD_INSPECTOR_SCENARIO = $case.Name
@@ -120,7 +131,7 @@ try {
       Assert ($report.blockers -contains "trusted_guest_job_object_bootstrap_not_installed") "Baseline lost the required guest runner blocker."
     }
   }
-  Write-Host "Hyper-V inspector acceptance passed: measured baseline, DVD, guest services, extra disk, read-only output and parent disk cases; execution remained disabled."
+  Write-Host "Hyper-V inspector acceptance passed: read-only ISO, guest services, extra disk, read-only output and confined differencing-parent cases; execution remained disabled."
 } finally {
   $env:USERPROFILE = $originalProfile
   $env:SystemDrive = $originalSystemDrive

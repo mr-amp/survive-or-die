@@ -16,14 +16,22 @@ $state = "unavailable"
 $generation = 0
 $adapterCount = -1
 $dvdDriveCount = -1
+$candidateInputIsoCount = 0
+$candidateInputIsoConfined = $false
+$candidateInputIsoBytes = 0L
+$candidateInputIsoSha256 = ""
 $guestServiceInterfaceEnabled = $true
 $keyValuePairExchangeEnabled = $true
 $attachedDiskCount = -1
-$candidateInputDiskCount = 0
+$guestWorkingDiskCount = 0
 $candidateOutputDiskCount = 0
 $candidateOutputReadOnly = $true
-$candidateInputHasParent = $true
 $candidateOutputHasParent = $true
+$guestWorkingParentConfined = $false
+$guestBaseImageChainValid = $false
+$guestWorkingDiskType = ""
+$guestBaseImageBytes = 0L
+$guestWorkingReadOnly = $true
 $dynamicMemory = $true
 $startupMemory = 0L
 $maximumMemory = 0L
@@ -33,7 +41,8 @@ $checkpointCount = -1
 $vmConfigurationPath = ""
 $vmConfigurationContained = $false
 $diskReports = @()
-$candidateInputs = @()
+$candidateIsos = @()
+$guestWorkingDisks = @()
 $candidateOutputs = @()
 $hostFreeBytes = 0L
 $totalVirtualDiskMaximumBytes = 0L
@@ -73,7 +82,18 @@ try {
   $vmConfigurationContained = Test-ContainedPath $isolationRoot $vmConfigurationPath
   $adapters = @(Get-VMNetworkAdapter -VM $vm -ErrorAction Stop)
   $adapterCount = $adapters.Count
-  $dvdDriveCount = @(Get-VMDvdDrive -VM $vm -ErrorAction Stop).Count
+  $dvdDrives = @(Get-VMDvdDrive -VM $vm -ErrorAction Stop)
+  $dvdDriveCount = $dvdDrives.Count
+  $candidateIsos = @($dvdDrives | Where-Object { [System.IO.Path]::GetFileName([string]$_.Path) -eq "candidate-input.iso" })
+  $candidateInputIsoCount = $candidateIsos.Count
+  if ($candidateIsos.Count -eq 1 -and (Test-ContainedPath $isolationRoot ([string]$candidateIsos[0].Path)) -and (Test-Path -LiteralPath $candidateIsos[0].Path -PathType Leaf)) {
+    $isoItem = Get-Item -Force -LiteralPath $candidateIsos[0].Path
+    if (-not ($isoItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -and $isoItem.Length -gt 0 -and $isoItem.Length -le 1GB) {
+      $candidateInputIsoConfined = $true
+      $candidateInputIsoBytes = [int64]$isoItem.Length
+      $candidateInputIsoSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $candidateIsos[0].Path -ErrorAction Stop).Hash.ToLowerInvariant()
+    }
+  }
   $integrationServices = @(Get-VMIntegrationService -VM $vm -ErrorAction Stop)
   $guestServiceInterface = @($integrationServices | Where-Object { $_.Name -eq "Guest Service Interface" })
   $keyValuePairExchange = @($integrationServices | Where-Object { $_.Name -eq "Key-Value Pair Exchange" })
@@ -93,7 +113,7 @@ try {
     $vhd = Get-VHD -Path $_.Path -ErrorAction Stop
     [pscustomobject]@{
       path = [System.IO.Path]::GetFullPath([string]$_.Path)
-      readOnly = [bool]$_.ReadOnly
+      readOnly = if ($_.PSObject.Properties.Name -contains "ReadOnly") { [bool]$_.ReadOnly } else { $null }
       maximumBytes = [int64]$vhd.Size
       contained = Test-ContainedPath $isolationRoot ([string]$_.Path)
       format = [string]$vhd.VhdFormat
@@ -101,13 +121,21 @@ try {
       parentPath = [string]$vhd.ParentPath
     }
   })
-  $candidateInputs = @($diskReports | Where-Object { [System.IO.Path]::GetFileName($_.path) -eq "candidate-input.vhdx" })
+  $guestWorkingDisks = @($diskReports | Where-Object { [System.IO.Path]::GetFileName($_.path) -eq "guest-work.vhdx" })
   $candidateOutputs = @($diskReports | Where-Object { [System.IO.Path]::GetFileName($_.path) -eq "candidate-output.vhdx" })
-  $candidateInputDiskCount = $candidateInputs.Count
+  $guestWorkingDiskCount = $guestWorkingDisks.Count
   $candidateOutputDiskCount = $candidateOutputs.Count
-  if ($candidateOutputs.Count -eq 1) { $candidateOutputReadOnly = [bool]$candidateOutputs[0].readOnly }
-  if ($candidateInputs.Count -eq 1) { $candidateInputHasParent = -not [string]::IsNullOrWhiteSpace($candidateInputs[0].parentPath) }
+  if ($candidateOutputs.Count -eq 1 -and $candidateOutputs[0].readOnly -is [bool]) { $candidateOutputReadOnly = [bool]$candidateOutputs[0].readOnly }
+  if ($guestWorkingDisks.Count -eq 1 -and $guestWorkingDisks[0].readOnly -is [bool]) { $guestWorkingReadOnly = [bool]$guestWorkingDisks[0].readOnly }
   if ($candidateOutputs.Count -eq 1) { $candidateOutputHasParent = -not [string]::IsNullOrWhiteSpace($candidateOutputs[0].parentPath) }
+  if ($guestWorkingDisks.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace($guestWorkingDisks[0].parentPath)) {
+    $basePath = [System.IO.Path]::GetFullPath($guestWorkingDisks[0].parentPath)
+    $base = Get-VHD -Path $basePath -ErrorAction Stop
+    $guestWorkingDiskType = [string]$guestWorkingDisks[0].type
+    $guestBaseImageBytes = [int64]$base.Size
+    $guestWorkingParentConfined = (Test-ContainedPath $isolationRoot $basePath) -and $base.VhdFormat -eq "VHDX" -and [string]::IsNullOrWhiteSpace([string]$base.ParentPath) -and ([System.IO.Path]::GetFileName($basePath) -eq "guest-base.vhdx")
+    $guestBaseImageChainValid = $guestWorkingParentConfined
+  }
   $totalVirtualDiskMaximumBytes = [int64](($diskReports | Measure-Object -Property maximumBytes -Sum).Sum)
   $drive = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" -ErrorAction Stop
   $hostFreeBytes = [int64]$drive.FreeSpace
@@ -119,12 +147,13 @@ try {
 Add-Check "vm_stopped_during_inspection" ($state -eq "Off")
 Add-Check "generation_2" ($generation -eq 2)
 Add-Check "no_virtual_network_adapters" ($adapterCount -eq 0)
-Add-Check "no_virtual_dvd_drives" ($dvdDriveCount -eq 0)
+Add-Check "single_confined_candidate_input_iso" ($dvdDriveCount -eq 1 -and $candidateInputIsoCount -eq 1 -and $candidateInputIsoConfined -and $candidateInputIsoBytes -gt 0 -and $candidateInputIsoBytes -le 1GB -and $candidateInputIsoSha256 -match '^[a-f0-9]{64}$')
 Add-Check "guest_service_interface_disabled" ($guestServiceInterfaceEnabled -eq $false)
 Add-Check "key_value_pair_exchange_disabled" ($keyValuePairExchangeEnabled -eq $false)
-Add-Check "exact_candidate_disk_set" ($attachedDiskCount -eq 2 -and $candidateInputDiskCount -eq 1 -and $candidateOutputDiskCount -eq 1)
-Add-Check "candidate_disk_parent_chains_absent" ($candidateInputHasParent -eq $false -and $candidateOutputHasParent -eq $false)
+Add-Check "exact_guest_work_and_output_disk_set" ($attachedDiskCount -eq 2 -and $guestWorkingDiskCount -eq 1 -and $candidateOutputDiskCount -eq 1)
+Add-Check "guest_work_parent_confined_and_output_unparented" ($guestWorkingParentConfined -and $candidateOutputHasParent -eq $false)
 Add-Check "candidate_output_disk_writable" ($candidateOutputDiskCount -eq 1 -and $candidateOutputReadOnly -eq $false)
+Add-Check "guest_work_disk_writable" ($guestWorkingDiskCount -eq 1 -and $guestWorkingReadOnly -eq $false)
 Add-Check "dynamic_memory_disabled" ($dynamicMemory -eq $false)
 Add-Check "static_memory_configured" ($startupMemory -ge 1GB -and $startupMemory -le 8GB -and $maximumMemory -eq $startupMemory)
 Add-Check "hyperv_cpu_cap_configured" ($processorCount -ge 1 -and $processorCount -le 4 -and $maximumCpuPercent -gt 0 -and $maximumCpuPercent -le 50)
@@ -133,7 +162,7 @@ Add-Check "host_disk_reserve" ($hostFreeBytes -ge 2GB)
 Add-Check "virtual_disk_capacity_fits_host_reserve" ($totalVirtualDiskMaximumBytes -gt 0 -and $totalVirtualDiskMaximumBytes -le 16GB -and ($hostFreeBytes - $totalVirtualDiskMaximumBytes) -ge 2GB)
 Add-Check "vm_configuration_confined_to_protected_root" $vmConfigurationContained
 Add-Check "virtual_disks_confined_and_bounded_vhdx" ($diskReports.Count -eq 2 -and @($diskReports | Where-Object { -not $_.contained -or $_.maximumBytes -le 0 -or $_.maximumBytes -gt 16GB -or $_.format -ne "VHDX" }).Count -eq 0)
-Add-Check "candidate_input_attached_read_only" ($candidateInputDiskCount -eq 1 -and $candidateInputs[0].readOnly -and $candidateInputs[0].format -eq "VHDX")
+Add-Check "guest_work_disk_uses_confined_base" ($guestWorkingDiskCount -eq 1 -and $guestWorkingDisks[0].format -eq "VHDX" -and $guestWorkingDiskType -eq "Differencing" -and $guestWorkingParentConfined -and $guestBaseImageChainValid -and $guestBaseImageBytes -gt 0 -and $guestBaseImageBytes -le 16GB)
 Add-Check "bounded_candidate_output_disk" ($candidateOutputDiskCount -eq 1 -and $candidateOutputs[0].maximumBytes -le 1GB -and $candidateOutputs[0].format -eq "VHDX")
 
 # Guest and watchdog enforcement need a trusted bootstrap and host runner. This
@@ -161,13 +190,21 @@ $report = [ordered]@{
   generation = $generation
   networkAdapterCount = $adapterCount
   dvdDriveCount = $dvdDriveCount
+  candidateInputIsoCount = $candidateInputIsoCount
+  candidateInputIsoConfined = $candidateInputIsoConfined
+  candidateInputIsoBytes = $candidateInputIsoBytes
+  candidateInputIsoSha256 = $candidateInputIsoSha256
   guestServiceInterfaceEnabled = $guestServiceInterfaceEnabled
   keyValuePairExchangeEnabled = $keyValuePairExchangeEnabled
   attachedDiskCount = $attachedDiskCount
-  candidateInputDiskCount = $candidateInputDiskCount
+  guestWorkingDiskCount = $guestWorkingDiskCount
   candidateOutputDiskCount = $candidateOutputDiskCount
   candidateOutputReadOnly = $candidateOutputReadOnly
-  candidateInputHasParent = $candidateInputHasParent
+  guestWorkingReadOnly = $guestWorkingReadOnly
+  guestWorkingParentConfined = $guestWorkingParentConfined
+  guestBaseImageChainValid = $guestBaseImageChainValid
+  guestWorkingDiskType = $guestWorkingDiskType
+  guestBaseImageBytes = $guestBaseImageBytes
   candidateOutputHasParent = $candidateOutputHasParent
   dynamicMemoryEnabled = $dynamicMemory
   startupMemoryBytes = [string]$startupMemory

@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createBuiltinTools, loadInstalledTools, executeTool } from "../agent/tools.js";
+import { modelRegistryUpsert } from "../state/database.js";
 import {
   MockInferenceClient,
   MockConwayClient,
@@ -142,6 +143,73 @@ describe("Tool Risk Level Classification", () => {
     const names = tools.map((t) => t.name);
     const unique = new Set(names);
     expect(names.length).toBe(unique.size);
+  });
+});
+
+describe("local-only model switching", () => {
+  it("rejects cloud IDs and external providers even when listed in the registry", async () => {
+    const db = createTestDb();
+    const ctx: ToolContext = {
+      identity: createTestIdentity(), config: createTestConfig(), db,
+      conway: new MockConwayClient(), inference: new MockInferenceClient(),
+    };
+    ctx.config.localOnly = true;
+    modelRegistryUpsert(db.raw, {
+      modelId: "gpt-5.2", provider: "openai", displayName: "External model", tierMinimum: "normal",
+      costPer1kInput: 1, costPer1kOutput: 1, maxTokens: 4096, contextWindow: 8192,
+      supportsTools: true, supportsVision: false, parameterStyle: "max_tokens", enabled: true,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    });
+    const switchModel = createBuiltinTools("test-sandbox-id").find((tool) => tool.name === "switch_model")!;
+    try {
+      expect(await switchModel.execute({ model_id: "llama3.1:8b:cloud" }, ctx)).toContain("local-only mode");
+      expect(await switchModel.execute({ model_id: "gpt-5.2" }, ctx)).toContain("only models discovered from local Ollama");
+      expect(ctx.config.inferenceModel).toBe("mock-model");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects an unregistered model instead of failing open", async () => {
+    const db = createTestDb();
+    const ctx: ToolContext = {
+      identity: createTestIdentity(), config: createTestConfig(), db,
+      conway: new MockConwayClient(), inference: new MockInferenceClient(),
+    };
+    ctx.config.localOnly = true;
+    const switchModel = createBuiltinTools("test-sandbox-id").find((tool) => tool.name === "switch_model")!;
+    try {
+      expect(await switchModel.execute({ model_id: "llama3.1:8b" }, ctx)).toContain("not found in registry");
+      expect(ctx.config.inferenceModel).toBe("mock-model");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps external model discovery disabled when the local registry is empty", async () => {
+    const db = createTestDb();
+    const conway = new MockConwayClient();
+    const listModels = vi.spyOn(conway, "listModels");
+    const ctx: ToolContext = {
+      identity: createTestIdentity(), config: createTestConfig(), db, conway,
+      inference: new MockInferenceClient(),
+    };
+    ctx.config.localOnly = true;
+    modelRegistryUpsert(db.raw, {
+      modelId: "gpt-5.2", provider: "openai", displayName: "External model", tierMinimum: "normal",
+      costPer1kInput: 1, costPer1kOutput: 1, maxTokens: 4096, contextWindow: 8192,
+      supportsTools: true, supportsVision: false, parameterStyle: "max_tokens", enabled: true,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    });
+    const tool = createBuiltinTools("test-sandbox-id").find((entry) => entry.name === "list_models")!;
+    try {
+      const result = await tool.execute({}, ctx);
+      expect(result).toContain("External model discovery is disabled");
+      expect(result).not.toContain("gpt-5.2");
+      expect(listModels).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
   });
 });
 

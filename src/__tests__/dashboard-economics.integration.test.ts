@@ -73,8 +73,10 @@ describe("authenticated dashboard business workflow", () => {
       writeFileSync(join(logsPath, "candidate-vm-isolation-readiness.json"), JSON.stringify({
         status: "blocked", vmName: "SOD-Candidate-fixture", checks: [{ check: "no_virtual_network_adapters", passed: true }],
         dvdDriveCount: 1, guestServiceInterfaceEnabled: true, keyValuePairExchangeEnabled: false,
-        attachedDiskCount: 3, candidateInputDiskCount: 1, candidateOutputDiskCount: 1,
-        candidateOutputReadOnly: true, candidateInputHasParent: false, candidateOutputHasParent: true,
+        candidateInputIsoCount: 1, candidateInputIsoConfined: true, candidateInputIsoBytes: 3, candidateInputIsoSha256: "a".repeat(64),
+        attachedDiskCount: 3, guestWorkingDiskCount: 1, candidateOutputDiskCount: 1,
+        candidateOutputReadOnly: true, guestWorkingParentConfined: false, guestBaseImageChainValid: false,
+        guestWorkingDiskType: "Differencing", guestBaseImageBytes: 2 * 1024 ** 3, candidateOutputHasParent: true,
         candidateExecutionEnabled: true, activationEnabled: true,
       }));
       const opportunity = createBusinessOpportunity(db.raw, {
@@ -226,8 +228,10 @@ describe("authenticated dashboard business workflow", () => {
         candidateVm: { status: "blocked", candidateExecutionEnabled: false, activationEnabled: false,
           attestationVerified: false, evidenceTrust: "untrusted_local_report",
           dvdDriveCount: 1, guestServiceInterfaceEnabled: true, keyValuePairExchangeEnabled: false,
-          attachedDiskCount: 3, candidateInputDiskCount: 1, candidateOutputDiskCount: 1,
-          candidateOutputReadOnly: true, candidateInputHasParent: false, candidateOutputHasParent: true,
+          candidateInputIsoCount: 1, candidateInputIsoConfined: true, candidateInputIsoBytes: 3, candidateInputIsoSha256: "a".repeat(64),
+          attachedDiskCount: 3, guestWorkingDiskCount: 1, candidateOutputDiskCount: 1,
+          candidateOutputReadOnly: true, guestWorkingParentConfined: false, guestBaseImageChainValid: false,
+          guestWorkingDiskType: "Differencing", guestBaseImageBytes: 2 * 1024 ** 3, candidateOutputHasParent: true,
           checks: [{ check: "no_virtual_network_adapters", passed: true }] },
       });
       expect(isolationBody.report.blockers).toEqual([]);

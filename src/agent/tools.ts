@@ -2087,7 +2087,8 @@ Model: ${ctx.inference.getDefaultModel()}
         // Try registry first for richer data
         try {
           const { modelRegistryGetAll } = await import("../state/database.js");
-          const rows = modelRegistryGetAll(ctx.db.raw);
+          const registryRows = modelRegistryGetAll(ctx.db.raw);
+          const rows = ctx.config.localOnly ? registryRows.filter((row) => row.provider === "ollama") : registryRows;
           if (rows.length > 0) {
             const lines = rows.map(
               (r: any) =>
@@ -2095,8 +2096,14 @@ Model: ${ctx.inference.getDefaultModel()}
             );
             return `Model Registry (${rows.length} models):\n${lines.join("\n")}`;
           }
+          if (ctx.config.localOnly) {
+            return "No local Ollama models are registered. External model discovery is disabled in local-only mode.";
+          }
         } catch {
-          // Registry not initialized yet, fall back to API
+          if (ctx.config.localOnly) {
+            return "Local model registry is unavailable. External model discovery is disabled in local-only mode.";
+          }
+          // Non-local mode may fall back to the configured provider API.
         }
         const models = await ctx.conway.listModels();
         const lines = models.map(
@@ -2130,21 +2137,35 @@ Model: ${ctx.inference.getDefaultModel()}
         required: ["model_id"],
       },
       execute: async (args, ctx) => {
-        const modelId = args.model_id as string;
+        const modelId = typeof args.model_id === "string" ? args.model_id.trim() : "";
         const reason = (args.reason as string) || "manual switch";
 
+        if (!modelId || modelId.length > 160 || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(modelId)) {
+          return "Model switch denied: the model ID is invalid.";
+        }
+        if (ctx.config.localOnly && /:cloud$/i.test(modelId)) {
+          return "Model switch denied: local-only mode does not permit Ollama cloud or external models.";
+        }
+
         // Verify model exists in registry
+        let entry;
         try {
           const { modelRegistryGet } = await import("../state/database.js");
-          const entry = modelRegistryGet(ctx.db.raw, modelId);
-          if (!entry) {
-            return `Model '${modelId}' not found in registry. Use list_models to see available models.`;
-          }
-          if (!entry.enabled) {
-            return `Model '${modelId}' is disabled in the registry.`;
-          }
-        } catch {
-          // Registry not available, allow anyway
+          entry = modelRegistryGet(ctx.db.raw, modelId);
+        } catch (error) {
+          logger.warn("Model switch denied because the trusted model registry could not be read", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return "Model switch denied: the trusted model registry is unavailable.";
+        }
+        if (!entry) {
+          return `Model '${modelId}' not found in registry. Use list_models to see available models.`;
+        }
+        if (!entry.enabled) {
+          return `Model '${modelId}' is disabled in the registry.`;
+        }
+        if (ctx.config.localOnly && entry.provider !== "ollama") {
+          return "Model switch denied: local-only mode permits only models discovered from local Ollama.";
         }
 
         // Update config
