@@ -2,6 +2,15 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 21 — isolation measurement preparation (4 December 2026)
+
+- Independently fetched the live development branch at `20fbc75cdba28d3588dfc522895641318c3c4f19`; `main` remains `d8f816881fd24b6f5e3d616e59edec387a447667`, and the starting worktree was clean.
+- Added a fail-closed Hyper-V observation assessor covering VM state/generation, network adapters, static memory, Hyper-V CPU cap, checkpoints, host disk reserve, artifact path confinement, image/bootstrap hashes, read-only candidate media, bounded output and guest disks, Job Object process/memory/CPU/termination limits, host deadline, and absence of owner credentials/live state. Its test suite verifies required controls and negative cases. It never reports candidate execution or update activation as enabled; it requires a cryptographically verified independent attestation and a trusted runner that are not present.
+- Added `scripts/windows/inspect-candidate-vm.ps1`, a read-only inspector for an existing stopped VM. It records host-observed VM configuration and VHDX constraints in the existing authenticated dashboard report. It refuses reparse-point paths and does not create/start VMs or run candidate code. The dashboard now renders individual check results.
+- Updated the Windows workflow to run the isolation assessor tests and parse the new PowerShell inspector.
+- Frozen install with Node `24.22.3` and pnpm `10.28.1`, TypeScript check, production build, all 14 offline groups, focused isolation/update/dashboard tests (3 files, 11 tests), security filter (124), financial filter (38), full and production dependency audits, and `git diff --check` passed. Both audits found no known vulnerabilities. Hosted Windows parsing and the full CI matrix have not yet run for this change. Hyper-V guest enforcement, quotas, process bootstrap, host watchdog, update transaction/rollback and independent security validation remain incomplete; no score is advanced.
+- No spending or external business action occurred. Candidate execution, update activation, public exposure and financial actions remain disabled.
+
 ## Mission 20 — live health supervision and fail-closed update/isolation gates (4 December 2026)
 
 - Verified live `origin/work/local-first-windows` at Mission 19 commit `b4a4ce23de312540d159a7b582d1fb5a3a0b1e14`; `origin/main` remains `d8f816881fd24b6f5e3d616e59edec387a447667`. The worktree was clean before edits.

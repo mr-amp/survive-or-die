@@ -44,3 +44,15 @@ The repository currently implements only an exact-binding/update-readiness contr
 ## Required physical acceptance
 
 On the HP ProBook, verify Windows edition and license, firmware virtualization, Hyper-V feature and management module, free storage, RAM impact while Ollama is loaded, guest image provenance, VM resource settings, no network path, host-file non-access, process escape attempts, process/memory/time/disk limits, watchdog termination, crash/reboot recovery, exact approval expiry/revocation, backup restoration and automatic rollback. Candidate execution stays disabled until every check is independently reviewed and passes. A hosted Windows CI result cannot prove these laptop controls.
+
+## Current read-only VM inspection
+
+After a separately reviewed owner has prepared a stopped Hyper-V VM, run from an elevated PowerShell session:
+
+```powershell
+.\scripts\windows\inspect-candidate-vm.ps1 -VmName 'SOD-Candidate-<name>'
+```
+
+The inspector only reads VM settings and attached VHDX metadata. It records whether the VM is stopped, generation 2, has no network adapters or checkpoints, uses static bounded memory, has a capped processor setting, keeps its configuration and attached disks under `%USERPROFILE%\.automaton\isolation`, has a read-only `candidate-input.vhdx`, and has a bounded `candidate-output.vhdx`. The authenticated dashboard reads the resulting report. An absent VM, inaccessible Hyper-V module, reparse-point path, or failed measurement is reported as blocked.
+
+This tool does not create or start a VM, set quotas, install a guest service, launch candidate code, verify the contents of a guest disk, enforce a wall-clock deadline, or produce an independent security attestation. The pure policy assessor and tests exercise fail-closed checks; they do not simulate an OS boundary. The report therefore always says candidate execution and update activation are disabled. Do not interpret passing host-configuration checks as candidate isolation acceptance.
