@@ -35,6 +35,10 @@ This is a scoped readiness register for the stated local-first Automaton recreat
 
 ## Evidence-backed measures
 
+### Mission 29 update (5 December 2026)
+
+Added a stopped-VM preparation script that applies bounded static memory, Hyper-V CPU and virtual-disk capacities, removes VM network adapters, disables guest integration services, pins the guest base image, protects host artifacts with a restrictive DACL, and mounts candidate input as read-only DVD media. It never starts the VM or runs candidate code. The Windows mock harness and full hosted matrix passed in run `47464047286` on exact source commit `0ef51a5f97ddd185ee9e826c8db0b7521879b6ed`. This does not prove the Hyper-V host boundary or complete guest process controls, deadline termination, signed independent attestation, or target-device acceptance. Requirement 16 remains missing/blocked and requirement 17 remains partial; all existing scores and denominators are unchanged.
+
 ### Mission 21 assessment (4 December 2026)
 
 The Hyper-V policy tests verify that missing or over-limit host/guest properties fail closed. The Windows inspector records actual host-observed settings only; it cannot validate guest process controls or attest to its own trust. The authenticated dashboard integration and forged-report checks passed hosted run `47354297150`. The dashboard now labels these local measurements untrusted and forces execution, activation and attestation false. This narrows the measurement gap but does not meet requirement 16 or advance a scored criterion. No percentages or scoring denominators changed. Windows-host execution and ProBook acceptance remain pending.
