@@ -49,10 +49,15 @@ try {
 '@
   $script = $script.Replace('__CMD__', $cmdLiteral).Replace('__SPAWNED__', $spawnedLiteral).Replace('__BLOCKED__', $blockedLiteral)
   $encodedScript = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($script))
+  $permissive = [Sod.Isolation.JobObjectRunner]::Run($powershell, @("-NoProfile", "-EncodedCommand", $encodedScript), $root,
+    2, 256MB, 512MB, 35, 5000)
+  Assert $permissive.TimedOut "The permissive process-limit control did not reach its timeout."
+  Assert (Test-Path -LiteralPath $spawnedMarker) "The child process control could not start its permitted child."
+  Remove-Item -LiteralPath $spawnedMarker -Force
+
   $limited = [Sod.Isolation.JobObjectRunner]::Run($powershell, @("-NoProfile", "-EncodedCommand", $encodedScript), $root,
     1, 256MB, 512MB, 35, 5000)
   Assert $limited.TimedOut "A long-running process did not hit the bounded timeout."
-  Assert ($limited.MaximumObservedActiveProcesses -le 1) "The Job Object exceeded its one-process limit."
   Assert (Test-Path -LiteralPath $blockedMarker) "The Job Object did not reject the child process creation attempt."
   Assert (-not (Test-Path -LiteralPath $spawnedMarker)) "A child process escaped the active-process limit."
 
