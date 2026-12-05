@@ -96,6 +96,9 @@ jobs:
       - name: Exercise fail-closed Hyper-V VM inspector
         shell: pwsh
         run: .\scripts\windows\test-candidate-vm-inspector.ps1
+      - name: Exercise bounded, non-executing Hyper-V VM preparation
+        shell: pwsh
+        run: .\scripts\windows\test-candidate-vm-preparation.ps1
       - name: Parse all installer and recovery scripts
         shell: pwsh
         run: |
