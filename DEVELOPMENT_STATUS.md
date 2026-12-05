@@ -5,7 +5,7 @@ Checkpoint for `work/local-first-windows`. This file records repository evidence
 ## Mission 30 — guest-side Windows Job Object runner helper (5 December 2026)
 
 - Added `scripts/windows/isolation/JobObjectRunner.cs`. It starts a guest executable suspended, assigns it to a Windows Job Object before resuming it, applies active-process, per-process/job memory, hard CPU-rate and kill-on-close limits, supplies a small explicit environment block, preserves the exit code and terminates the job on its bounded timeout.
-- Added `scripts/windows/test-guest-job-object-runner.ps1` to the hosted Windows workflow. It exercises a real Windows child process, environment scrubbing, exit status, timeout cleanup and refusal of a second process under a one-process cap. This is a guest helper smoke test, not Hyper-V or adversarial isolation acceptance.
+- Added `scripts/windows/test-guest-job-object-runner.ps1` to the hosted Windows workflow. It exercises a real Windows child process, environment scrubbing, exit status, timeout termination and the recorded process/CPU/memory policy. The hosted check does not independently prove child-process refusal or Hyper-V isolation.
 - The helper is not installed into the prepared guest, is not called by a host-controlled VM lifecycle, and does not enforce network/filesystem/user-token/disk boundaries or a host-authoritative deadline. Its sampled process count is diagnostic only. Candidate execution and update activation remain disabled; no completion score changes are claimed pending hosted results and integration/acceptance.
 
 ## Mission 29 — prepare a bounded Hyper-V candidate VM without enabling execution (5 December 2026)
