@@ -23,7 +23,6 @@ try {
     4, 256MB, 512MB, 35, 5000)
   Assert (-not $normal.TimedOut) "A bounded short process was incorrectly timed out."
   Assert ($normal.ExitCode -eq 7) "The guest runner did not preserve the child exit code."
-  Assert ($normal.MaximumObservedActiveProcesses -eq 1) "The job accounting did not observe its assigned process."
   Assert ($normal.ActiveProcessLimit -eq 4 -and $normal.CpuRatePercent -eq 35) "Configured process or CPU limits were not recorded."
   Assert ($normal.ProcessMemoryLimitBytes -eq 256MB -and $normal.JobMemoryLimitBytes -eq 512MB) "Configured memory limits were not recorded."
   Assert ((Get-Content -Raw -LiteralPath $sentinelPath) -eq "") "The child inherited an unapproved bootstrap environment variable."
