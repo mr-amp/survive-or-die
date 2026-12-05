@@ -25,7 +25,8 @@ try {
   Assert ($normal.ExitCode -eq 7) "The guest runner did not preserve the child exit code."
   Assert ($normal.ActiveProcessLimit -eq 4 -and $normal.CpuRatePercent -eq 35) "Configured process or CPU limits were not recorded."
   Assert ($normal.ProcessMemoryLimitBytes -eq 256MB -and $normal.JobMemoryLimitBytes -eq 512MB) "Configured memory limits were not recorded."
-  Assert ((Get-Content -Raw -LiteralPath $sentinelPath) -eq "") "The child inherited an unapproved bootstrap environment variable."
+  $sentinelValue = Get-Content -Raw -LiteralPath $sentinelPath
+  Assert ($sentinelValue -eq "") "The child inherited an unapproved bootstrap environment variable; observed sentinel [$sentinelValue]."
   Remove-Item Env:SOD_SECRET_SENTINEL
 
   $blockedMarker = Join-Path $root "child-blocked.txt"
