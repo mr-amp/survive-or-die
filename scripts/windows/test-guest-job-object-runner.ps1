@@ -43,7 +43,7 @@ try {
   [System.Diagnostics.Process]::Start($start) | Out-Null
   [System.IO.File]::WriteAllText('__SPAWNED__','unexpected')
 } catch {
-  [System.IO.File]::WriteAllText('__BLOCKED__','blocked')
+  [System.IO.File]::WriteAllText('__BLOCKED__',$_.Exception.ToString())
 }
 [System.Threading.Thread]::Sleep(30000)
 '@
@@ -52,7 +52,7 @@ try {
   $permissive = [Sod.Isolation.JobObjectRunner]::Run($powershell, @("-NoProfile", "-EncodedCommand", $encodedScript), $root,
     2, 256MB, 512MB, 35, 5000)
   Assert $permissive.TimedOut "The permissive process-limit control did not reach its timeout."
-  Assert (Test-Path -LiteralPath $spawnedMarker) "The child process control could not start its permitted child."
+  Assert (Test-Path -LiteralPath $spawnedMarker) ("The child process control could not start its permitted child: " + [System.IO.File]::ReadAllText($blockedMarker))
   Remove-Item -LiteralPath $spawnedMarker -Force
 
   $limited = [Sod.Isolation.JobObjectRunner]::Run($powershell, @("-NoProfile", "-EncodedCommand", $encodedScript), $root,
