@@ -220,6 +220,9 @@ namespace Sod.Isolation
 
                 if (!AssignProcessToJobObject(job, process.Process)) throw LastError("AssignProcessToJobObject failed");
                 assignedToJob = true;
+                // Sample while the assigned process is still suspended so
+                // even a very short child cannot exit before the first read.
+                ObservePeakProcesses(job, result);
                 uint resumeResult = ResumeThread(process.Thread);
                 if (resumeResult == Infinite) throw LastError("ResumeThread failed");
 
