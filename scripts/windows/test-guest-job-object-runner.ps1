@@ -31,10 +31,13 @@ try {
 
   $blockedMarker = Join-Path $root "child-blocked.txt"
   $spawnedMarker = Join-Path $root "child-spawned.txt"
+  $startedMarker = Join-Path $root "child-started.txt"
   $blockedLiteral = $blockedMarker.Replace("'", "''")
   $spawnedLiteral = $spawnedMarker.Replace("'", "''")
+  $startedLiteral = $startedMarker.Replace("'", "''")
   $cmdLiteral = $cmd.Replace("'", "''")
   $script = @'
+[System.IO.File]::WriteAllText('__STARTED__','started')
 try {
   $start = New-Object System.Diagnostics.ProcessStartInfo
   $start.FileName = '__CMD__'
@@ -47,18 +50,21 @@ try {
 }
 [System.Threading.Thread]::Sleep(30000)
 '@
-  $script = $script.Replace('__CMD__', $cmdLiteral).Replace('__SPAWNED__', $spawnedLiteral).Replace('__BLOCKED__', $blockedLiteral)
+  $script = $script.Replace('__CMD__', $cmdLiteral).Replace('__SPAWNED__', $spawnedLiteral).Replace('__BLOCKED__', $blockedLiteral).Replace('__STARTED__', $startedLiteral)
   $encodedScript = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($script))
   $permissive = [Sod.Isolation.JobObjectRunner]::Run($powershell, @("-NoProfile", "-EncodedCommand", $encodedScript), $root,
-    2, 256MB, 512MB, 35, 5000)
+    2, 256MB, 512MB, 35, 15000)
   Assert $permissive.TimedOut "The permissive process-limit control did not reach its timeout."
+  Assert (Test-Path -LiteralPath $startedMarker) "The guest PowerShell process did not reach the process-spawn control script."
   $permissiveFailure = if (Test-Path -LiteralPath $blockedMarker) { [System.IO.File]::ReadAllText($blockedMarker) } else { "No child-failure marker was written." }
   Assert (Test-Path -LiteralPath $spawnedMarker) ("The child process control could not start its permitted child: " + $permissiveFailure)
   Remove-Item -LiteralPath $spawnedMarker -Force
+  Remove-Item -LiteralPath $startedMarker -Force
 
   $limited = [Sod.Isolation.JobObjectRunner]::Run($powershell, @("-NoProfile", "-EncodedCommand", $encodedScript), $root,
-    1, 256MB, 512MB, 35, 5000)
+    1, 256MB, 512MB, 35, 15000)
   Assert $limited.TimedOut "A long-running process did not hit the bounded timeout."
+  Assert (Test-Path -LiteralPath $startedMarker) "The restricted guest process did not reach the process-spawn control script."
   Assert (Test-Path -LiteralPath $blockedMarker) "The Job Object did not reject the child process creation attempt."
   Assert (-not (Test-Path -LiteralPath $spawnedMarker)) "A child process escaped the active-process limit."
 
