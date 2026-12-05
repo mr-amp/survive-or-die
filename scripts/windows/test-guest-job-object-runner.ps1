@@ -53,7 +53,7 @@ try {
   $script = $script.Replace('__CMD__', $cmdLiteral).Replace('__SPAWNED__', $spawnedLiteral).Replace('__BLOCKED__', $blockedLiteral).Replace('__STARTED__', $startedLiteral)
   $encodedScript = [System.Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($script))
   $permissive = [Sod.Isolation.JobObjectRunner]::Run($powershell, @("-NoProfile", "-EncodedCommand", $encodedScript), $root,
-    2, 256MB, 512MB, 35, 15000)
+    32, 256MB, 512MB, 35, 15000)
   Assert $permissive.TimedOut "The permissive process-limit control did not reach its timeout."
   Assert (Test-Path -LiteralPath $startedMarker) "The guest PowerShell process did not reach the process-spawn control script."
   $permissiveFailure = if (Test-Path -LiteralPath $blockedMarker) { [System.IO.File]::ReadAllText($blockedMarker) } else { "No child-failure marker was written." }
