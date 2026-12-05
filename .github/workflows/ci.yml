@@ -99,6 +99,9 @@ jobs:
       - name: Exercise bounded, non-executing Hyper-V VM preparation
         shell: pwsh
         run: .\scripts\windows\test-candidate-vm-preparation.ps1
+      - name: Exercise Windows guest Job Object process limits
+        shell: pwsh
+        run: .\scripts\windows\test-guest-job-object-runner.ps1
       - name: Parse all installer and recovery scripts
         shell: pwsh
         run: |
