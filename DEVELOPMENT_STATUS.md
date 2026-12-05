@@ -2,6 +2,12 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 29 — prepare a bounded Hyper-V candidate VM without enabling execution (5 December 2026)
+
+- Added `scripts/windows/prepare-candidate-vm.ps1` to copy a SHA-256-pinned, parentless guest VHDX and bounded candidate ISO into the protected isolation root; reject existing VMs, unsafe/reparse paths, incorrect image hashes and insufficient free space; and prepare a Generation 2 VM with static 4 GiB memory, two vCPUs capped at 35%, checkpoints disabled, all virtual network adapters removed, guest integration services disabled, one candidate DVD, a differencing work disk and a fixed 1 GiB output disk.
+- The script records a `prepared_not_executable` report and always leaves candidate execution and update activation false. It does not start a VM or run candidate code. Guest Job Object process/memory/CPU enforcement, a host deadline controller, guest disk-quota verification, signed independent attestation and adversarial Windows acceptance remain blockers.
+- Added a mocked Hyper-V Windows acceptance harness and included it in the hosted Windows workflow. Local TypeScript, production build, all 14 bounded offline test groups, dependency audit and whitespace checks passed. Hosted Windows parsing and the new preparation harness have not yet run; no completion score changes are claimed.
+
 ## Mission 28 — bind backup gate to exact candidate; correct Windows acceptance exit status (4 December 2026)
 
 - Readiness now rejects a backup receipt for another candidate even when the baseline and archive digest are otherwise valid. This closes the gap between candidate-bound receipt display and update-lifecycle evaluation.
