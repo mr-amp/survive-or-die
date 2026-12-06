@@ -102,6 +102,9 @@ jobs:
       - name: Exercise Windows guest Job Object process limits
         shell: pwsh
         run: .\scripts\windows\test-guest-job-object-runner.ps1
+      - name: Exercise stop-only host VM deadline monitor
+        shell: pwsh
+        run: .\scripts\windows\test-candidate-vm-deadline.ps1
       - name: Parse all installer and recovery scripts
         shell: pwsh
         run: |
