@@ -1,0 +1,73 @@
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+$scriptPath = Join-Path $PSScriptRoot "watch-candidate-vm-deadline.ps1"
+$root = Join-Path ([System.IO.Path]::GetTempPath()) ("sod-vm-watchdog-" + [guid]::NewGuid().ToString("N"))
+$oldProfile = $env:USERPROFILE
+$env:USERPROFILE = $root
+$global:SOD_WATCH_STATE = "Running"
+$global:SOD_WATCH_STOP_CALLS = 0
+$global:SOD_WATCH_START_CALLS = 0
+$global:SOD_WATCH_FAIL_STOP = $false
+
+function Assert([bool]$Condition, [string]$Message) {
+  if (-not $Condition) { throw $Message }
+}
+function Import-Module {
+  [CmdletBinding()]
+  param([string]$Name)
+  if ($Name -ne "Hyper-V") { throw "Unexpected module import: $Name" }
+}
+function Get-VM {
+  [CmdletBinding()]
+  param([string]$Name, [object]$ErrorAction)
+  [pscustomobject]@{ Name = $Name; State = $global:SOD_WATCH_STATE }
+}
+function Stop-VM {
+  [CmdletBinding()]
+  param([object]$VM, [switch]$TurnOff, [switch]$Confirm, [object]$ErrorAction)
+  if ($global:SOD_WATCH_FAIL_STOP) { throw "Simulated Hyper-V stop failure." }
+  if (-not $TurnOff) { throw "Watchdog must request a forced VM power off." }
+  $global:SOD_WATCH_STOP_CALLS++
+  $global:SOD_WATCH_STATE = "Off"
+}
+function Start-VM {
+  $global:SOD_WATCH_START_CALLS++
+  throw "The watchdog must never start a VM."
+}
+
+try {
+  $null = New-Item -ItemType Directory -Force -Path $root
+  $failedWhileOff = $false
+  $global:SOD_WATCH_STATE = "Off"
+  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+  catch { $failedWhileOff = $_.Exception.Message -like "*already-running VM*" }
+  Assert $failedWhileOff "The watchdog accepted a VM that was not already running."
+  Assert ($global:SOD_WATCH_STOP_CALLS -eq 0) "The watchdog changed a nonrunning VM."
+
+  $global:SOD_WATCH_STATE = "Running"
+  & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null
+  Assert ($global:SOD_WATCH_STOP_CALLS -eq 1) "The deadline did not request exactly one forced stop."
+  Assert ($global:SOD_WATCH_STATE -eq "Off") "The watchdog did not verify the VM reached Off."
+  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
+  $reports = @(Get-ChildItem -LiteralPath (Join-Path $root ".automaton\logs") -Filter "candidate-vm-watchdog-*.json" -File)
+  Assert ($reports.Count -eq 2) "Expected failure and completion watchdog reports."
+  $success = Get-Content -Raw -LiteralPath $reports[1].FullName | ConvertFrom-Json
+  if ($success.result -ne "completed") { $success = Get-Content -Raw -LiteralPath $reports[0].FullName | ConvertFrom-Json }
+  Assert ($success.hostDeadlineTriggered -eq $true) "The report did not record the host deadline action."
+  Assert ($success.stopAction -eq "forced_power_off_at_deadline") "The report did not identify the forced stop."
+  Assert ($success.candidateExecutionEnabled -eq $false -and $success.updateActivationEnabled -eq $false) "The report enabled candidate execution or activation."
+
+  $global:SOD_WATCH_STATE = "Running"
+  $global:SOD_WATCH_FAIL_STOP = $true
+  $failedStop = $false
+  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+  catch { $failedStop = $_.Exception.Message -like "*Simulated Hyper-V stop failure*" }
+  Assert $failedStop "The watchdog hid a failed VM stop."
+  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
+  Write-Host "Host deadline monitor acceptance passed: refuses nonrunning VMs, forces a bounded stop at timeout, records a fail-closed report and never starts a VM."
+} finally {
+  $env:USERPROFILE = $oldProfile
+  Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}
