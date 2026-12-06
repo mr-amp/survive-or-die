@@ -6,6 +6,7 @@ Checkpoint for `work/local-first-windows`. This file records repository evidence
 
 - Added `scripts/windows/watch-candidate-vm-deadline.ps1`. It accepts only an already-running VM, uses a monotonic host stopwatch, force-powers-off the VM at a bounded timeout, verifies it reaches Off within a bounded grace period, and writes a report that keeps candidate execution and update activation false. It contains no VM start command.
 - Added `scripts/windows/test-candidate-vm-deadline.ps1` and a Windows CI step. The mocked acceptance checks rejection of a nonrunning VM, bounded forced stop, fail-closed report fields and absence of any VM start call. Hyper-V itself is not used by the CI test.
+- Hosted run `47694047066` passed on exact mission head `826553d860810f5ea853f9a05861c625d0f4e2b9`: Node 20, Node 22, Windows Server 2025 and dependency audit all succeeded, including the new mocked watchdog test. This is software verification only, not a Hyper-V boundary test or target-device acceptance.
 - This monitor is a stop-only component, not an integrated launch supervisor: the deadline starts when this monitor starts, it can be terminated, and it does not survive host shutdown. It does not prove VM isolation or attest candidate code. The host deadline blocker remains until it is bound to a trusted launcher and independently accepted. Candidate execution and activation remain disabled; scores are unchanged pending those criteria.
 
 
