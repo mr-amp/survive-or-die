@@ -21,12 +21,12 @@ function Import-Module {
 }
 function Get-VM {
   [CmdletBinding()]
-  param([string]$Name, [object]$ErrorAction)
+  param([string]$Name)
   [pscustomobject]@{ Name = $Name; State = $global:SOD_WATCH_STATE }
 }
 function Stop-VM {
   [CmdletBinding()]
-  param([object]$VM, [switch]$TurnOff, [switch]$Confirm, [object]$ErrorAction)
+  param([object]$VM, [switch]$TurnOff, [switch]$Confirm)
   if ($global:SOD_WATCH_FAIL_STOP) { throw "Simulated Hyper-V stop failure." }
   if (-not $TurnOff) { throw "Watchdog must request a forced VM power off." }
   $global:SOD_WATCH_STOP_CALLS++
