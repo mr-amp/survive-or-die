@@ -2,6 +2,13 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 31 — stop-only host VM deadline monitor (6 December 2026)
+
+- Added `scripts/windows/watch-candidate-vm-deadline.ps1`. It accepts only an already-running VM, uses a monotonic host stopwatch, force-powers-off the VM at a bounded timeout, verifies it reaches Off within a bounded grace period, and writes a report that keeps candidate execution and update activation false. It contains no VM start command.
+- Added `scripts/windows/test-candidate-vm-deadline.ps1` and a Windows CI step. The mocked acceptance checks rejection of a nonrunning VM, bounded forced stop, fail-closed report fields and absence of any VM start call. Hyper-V itself is not used by the CI test.
+- This monitor is a stop-only component, not an integrated launch supervisor: the deadline starts when this monitor starts, it can be terminated, and it does not survive host shutdown. It does not prove VM isolation or attest candidate code. The host deadline blocker remains until it is bound to a trusted launcher and independently accepted. Candidate execution and activation remain disabled; scores are unchanged pending those criteria.
+
+
 ## Mission 30 — guest-side Windows Job Object runner helper (5 December 2026)
 
 - Added `scripts/windows/isolation/JobObjectRunner.cs`. It starts a guest executable suspended, assigns it to a Windows Job Object before resuming it, applies active-process, per-process/job memory, hard CPU-rate and kill-on-close limits, supplies a small explicit environment block, preserves the exit code and terminates the job on its bounded timeout.
