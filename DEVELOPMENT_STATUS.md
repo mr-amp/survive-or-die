@@ -6,6 +6,7 @@ Checkpoint for `work/local-first-windows`. This file records repository evidence
 
 - The stop-only VM monitor now saves its monotonic start tick, Windows boot identity, VM name, timeout and start timestamp under the protected isolation root. A restarted monitor in the same boot resumes elapsed time rather than granting a fresh interval. Corrupt, stale, cross-VM, cross-timeout or cross-boot state forces a running VM off and reports the failure.
 - Extended the mocked Windows acceptance test to simulate a failed stop followed by monitor restart, enforce the original deadline, and force off a VM when persisted state is malformed. The test still does not start a VM or exercise Hyper-V.
+- Hosted run `48439804043` passed on exact source commit `29e6502e9ec3276470939bf09e3b0fd764c20858`: Node 20, Node 22, Windows Server 2025 and dependency audit all succeeded, including the restart-resume and corrupt-state Windows cases. This verifies mocked PowerShell behavior, not Hyper-V or ProBook operation.
 - This does not install or supervise an automatic restart mechanism, does not survive Windows shutdown, and is not yet bound to a trusted VM launch transaction. Candidate execution and update activation remain disabled; no score changes are claimed. Hosted verification is pending.
 
 
