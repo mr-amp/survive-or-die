@@ -114,7 +114,7 @@ try {
     $env:USERPROFILE = $ownerProfile
     $global:SOD_WATCH_STATE = "Running"
     function Import-Module { [CmdletBinding()] param([string]$Name) }
-    function Get-VM { [CmdletBinding()] param([string]$Name) [pscustomobject]@{ Name = $Name; State = "Running" } }
+    function Get-VM { [CmdletBinding()] param([string]$Name) [pscustomobject]@{ Name = $Name; State = $global:SOD_WATCH_STATE } }
     function Stop-VM { [CmdletBinding()] param([object]$VM, [switch]$TurnOff, [switch]$Confirm) $global:SOD_WATCH_STATE = "Off" }
     & $watchPath -VmName "SOD-Fixture" -TimeoutSeconds 6 -PollSeconds 1 -StopGraceSeconds 1
   }
