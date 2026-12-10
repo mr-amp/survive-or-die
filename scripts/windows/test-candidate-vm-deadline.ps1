@@ -71,7 +71,11 @@ try {
   Assert (Test-Path -LiteralPath $statePath) "The watchdog lost its persistent deadline state after a failed stop."
   $savedState = Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json
   Assert ($savedState.vmName -eq "SOD-Fixture" -and $savedState.timeoutSeconds -eq 1) "Persistent state was not bound to the VM and timeout."
-  Assert ($savedState.format -eq 2 -and [string]$savedState.authTag -match '^[a-f0-9]{64}
+  Assert ($savedState.format -eq 2 -and [string]$savedState.authTag -match '^[a-f0-9]{64}$') "Watchdog state was not authenticated with an HMAC."
+  $keyPath = Join-Path $isolationRoot "vm-watchdog-hmac-key.dpapi"
+  Assert (Test-Path -LiteralPath $keyPath -PathType Leaf) "The owner DPAPI key was not persisted."
+  $keyAcl = Get-Acl -LiteralPath $keyPath
+  Assert $keyAcl.AreAccessRulesProtected "The DPAPI key inherited a broader filesystem ACL."
   $global:SOD_WATCH_FAIL_STOP = $false
   & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null
   Assert ($global:SOD_WATCH_STOP_CALLS -eq 2) "A restarted watchdog did not resume and enforce the persisted deadline."
@@ -122,89 +126,6 @@ try {
   Assert $tamperRejected "Modified authenticated watchdog state was accepted."
   Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq 5) "Modified authenticated state did not force the ambiguous VM Off."
   Assert (-not (Test-Path -LiteralPath $statePath)) "Modified authenticated state was retained after fail-closed shutdown."
-  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
-
-  # Hold one watchdog in a separate process and prove a second monitor for the
-  # same VM fails closed without issuing any Hyper-V stop command.
-  $global:SOD_WATCH_STATE = "Running"
-  $global:SOD_WATCH_FAIL_STOP = $false
-  $monitorJob = Start-Job -ArgumentList $scriptPath, $root -ScriptBlock {
-    param($watchPath, $ownerProfile)
-    $env:USERPROFILE = $ownerProfile
-    $global:SOD_WATCH_STATE = "Running"
-    function Import-Module { [CmdletBinding()] param([string]$Name) }
-    function Get-VM { [CmdletBinding()] param([string]$Name) [pscustomobject]@{ Name = $Name; State = $global:SOD_WATCH_STATE } }
-    function Stop-VM { [CmdletBinding()] param([object]$VM, [switch]$TurnOff, [switch]$Confirm) $global:SOD_WATCH_STATE = "Off" }
-    & $watchPath -VmName "SOD-Fixture" -TimeoutSeconds 6 -PollSeconds 1 -StopGraceSeconds 1
-  }
-  $monitorWait = [System.Diagnostics.Stopwatch]::StartNew()
-  while (-not (Test-Path -LiteralPath $statePath) -and $monitorWait.Elapsed.TotalSeconds -lt 10) {
-    if ($monitorJob.State -in @("Failed", "Stopped", "Completed")) { break }
-    Start-Sleep -Milliseconds 100
-  }
-  Assert (Test-Path -LiteralPath $statePath) "The first watchdog did not establish its persisted deadline."
-  $stopsBeforeDuplicate = $global:SOD_WATCH_STOP_CALLS
-  $duplicateRejected = $false
-  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 6 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
-  catch { $duplicateRejected = $_.Exception.Message -like "*already active for VM*" }
-  Assert $duplicateRejected "A second watchdog for the same VM was not rejected."
-  Assert ($global:SOD_WATCH_STOP_CALLS -eq $stopsBeforeDuplicate) "The duplicate watchdog changed VM state."
-  $null = Wait-Job -Job $monitorJob -Timeout 30
-  if ($monitorJob.State -ne "Completed") {
-    $jobFailure = Receive-Job -Job $monitorJob -Keep 2>&1 | Out-String
-    throw "The original watchdog did not finish its bounded deadline (job state: $($monitorJob.State)); job output: $jobFailure"
-  }
-  Receive-Job -Job $monitorJob -ErrorAction Stop | Out-Null
-  Remove-Job -Job $monitorJob -Force
-  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
-  Write-Host "Single-instance watchdog acceptance passed: a second process for the same VM is rejected without changing VM state."
-
-  Write-Host "Host deadline monitor acceptance passed: refuses nonrunning VMs, resumes persisted deadlines, forces bounded stops on timeout, malformed state, or cross-boot state, records fail-closed reports and never starts a VM."
-} finally {
-  if ($monitorJob) {
-    if ($monitorJob.State -eq "Running") { Stop-Job -Job $monitorJob -ErrorAction SilentlyContinue }
-    Remove-Job -Job $monitorJob -Force -ErrorAction SilentlyContinue
-  }
-  $env:USERPROFILE = $oldProfile
-  Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
-}
-) "Watchdog state was not authenticated with an HMAC."
-  $keyPath = Join-Path $isolationRoot "vm-watchdog-hmac-key.dpapi"
-  Assert (Test-Path -LiteralPath $keyPath -PathType Leaf) "The owner DPAPI key was not persisted."
-  $keyAcl = Get-Acl -LiteralPath $keyPath
-  Assert $keyAcl.AreAccessRulesProtected "The DPAPI key inherited a broader filesystem ACL."
-  $global:SOD_WATCH_FAIL_STOP = $false
-  & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null
-  Assert ($global:SOD_WATCH_STOP_CALLS -eq 2) "A restarted watchdog did not resume and enforce the persisted deadline."
-  Assert (-not (Test-Path -LiteralPath $statePath)) "The watchdog did not clear its state after confirming the VM was off."
-  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
-
-  $global:SOD_WATCH_STATE = "Running"
-  [System.IO.File]::WriteAllText($statePath, "{invalid-json")
-  $invalidStateRejected = $false
-  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
-  catch { $invalidStateRejected = $_.Exception.Message -like "*invalid, stale, or bound*" }
-  Assert $invalidStateRejected "Malformed persisted state was not reported."
-  Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq 3) "Malformed persisted state did not force a fail-closed VM stop."
-  Assert (-not (Test-Path -LiteralPath $statePath)) "Malformed watchdog state was not removed after the VM stopped."
-  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
-
-  $global:SOD_WATCH_STATE = "Running"
-  $crossBootState = [ordered]@{
-    format = 1
-    vmName = "SOD-Fixture"
-    bootIdentity = "different-windows-boot"
-    startedTick64 = [int64][Environment]::TickCount64
-    startedAtUtc = [DateTimeOffset]::UtcNow.ToString("o")
-    timeoutSeconds = 1
-  }
-  [System.IO.File]::WriteAllText($statePath, ($crossBootState | ConvertTo-Json -Depth 3))
-  $crossBootRejected = $false
-  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
-  catch { $crossBootRejected = $_.Exception.Message -like "*invalid, stale, or bound*" }
-  Assert $crossBootRejected "The watchdog accepted a deadline from another Windows boot."
-  Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq 4) "Cross-boot recovery did not force the ambiguous VM Off."
-  Assert (-not (Test-Path -LiteralPath $statePath)) "Cross-boot recovery retained invalid watchdog state."
   Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
 
   # Hold one watchdog in a separate process and prove a second monitor for the
