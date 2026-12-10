@@ -12,6 +12,10 @@ Hyper-V is not available on Windows Home. Windows 11 Pro, Enterprise and Educati
 
 `scripts/windows/stop-candidate-vm.ps1 -VmName <name>` is an explicit, stop-only operator control for a prepared VM. It requests a forced power-off, confirms the VM reaches `Off` within a bounded grace period, and removes only that VM's persisted deadline state after shutdown is confirmed. It does not start the VM or invoke the guest helper. If shutdown cannot be confirmed, the command fails and leaves the deadline record intact. The hosted harness mocks Hyper-V commands; actual owner interaction and Hyper-V behavior remain unverified.
 
+## Host monitor concurrency
+
+The stop-only deadline monitor takes a machine-wide named mutex keyed by the bounded VM name. A duplicate process fails closed before it queries or changes Hyper-V state. If the monitor process dies, Windows releases the mutex; a replacement can acquire it and must validate and resume the existing persisted deadline. This prevents concurrent monitor instances from racing, but does not install a restart service, bind the state to a trusted VM launch, authenticate the state file, or guarantee recovery after host shutdown.
+
 ## Required boundary before any runner can be enabled
 
 The host-side trusted controller and policy must remain outside all candidate-writable media. Each run must use a fresh, disposable VM and fresh working disk. The guest starts from a known, owner-verified base image; a candidate cannot alter that image or the host controller.
