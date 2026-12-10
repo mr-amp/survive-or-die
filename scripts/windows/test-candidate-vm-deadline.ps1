@@ -131,7 +131,10 @@ try {
   Assert $duplicateRejected "A second watchdog for the same VM was not rejected."
   Assert ($global:SOD_WATCH_STOP_CALLS -eq $stopsBeforeDuplicate) "The duplicate watchdog changed VM state."
   $null = Wait-Job -Job $monitorJob -Timeout 30
-  Assert ($monitorJob.State -eq "Completed") "The original watchdog did not finish its bounded deadline (job state: $($monitorJob.State))."
+  if ($monitorJob.State -ne "Completed") {
+    $jobFailure = Receive-Job -Job $monitorJob -Keep 2>&1 | Out-String
+    throw "The original watchdog did not finish its bounded deadline (job state: $($monitorJob.State)); job output: $jobFailure"
+  }
   Receive-Job -Job $monitorJob -ErrorAction Stop | Out-Null
   Remove-Job -Job $monitorJob -Force
   Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
