@@ -120,16 +120,25 @@ function Get-WatchdogStatePayload($State) {
 }
 
 function Get-WatchdogStateMac($State, [byte[]]$Key) {
-  $json = Get-WatchdogStatePayload $State | ConvertTo-Json -Compress -Depth 3
+  $payload = Get-WatchdogStatePayload $State
+  $invariant = [Globalization.CultureInfo]::InvariantCulture
+  $fields = [string[]]@(
+    ([int]$payload.format).ToString($invariant),
+    [string]$payload.vmName,
+    [string]$payload.bootIdentity,
+    ([int64]$payload.startedTick64).ToString($invariant),
+    [string]$payload.startedAtUtc,
+    ([int]$payload.timeoutSeconds).ToString($invariant)
+  )
+  $canonical = [string]::Join("`n", $fields)
   $hmac = [System.Security.Cryptography.HMACSHA256]::new($Key)
   try {
-    $digest = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($json))
+    $digest = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($canonical))
     return [BitConverter]::ToString($digest).Replace("-", "").ToLowerInvariant()
   } finally {
     $hmac.Dispose()
   }
 }
-
 function Test-WatchdogStateAuthentication($State) {
   try {
     if ($null -eq $State -or [string]$State.authTag -notmatch '^[a-f0-9]{64}$') { return $false }
