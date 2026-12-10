@@ -160,7 +160,17 @@ function Test-WatchdogStateAuthentication($State) {
     try {
       $reconstructedPayload = Get-WatchdogStateCanonicalPayload $State
       if ([string]$State.authPayload -cne $reconstructedPayload) {
-        $script:watchdogAuthenticationDiagnostic = "canonical_payload_mismatch"
+        $storedFields = [string]$State.authPayload -split "`n"
+        $currentFields = [string]$reconstructedPayload -split "`n"
+        $fieldNames = @("format", "vmName", "bootIdentity", "startedTick64", "startedAtUtc", "timeoutSeconds")
+        $differences = [System.Collections.Generic.List[string]]::new()
+        for ($fieldIndex = 0; $fieldIndex -lt $fieldNames.Length; $fieldIndex++) {
+          if ($fieldIndex -ge $storedFields.Length -or $fieldIndex -ge $currentFields.Length -or
+              -not [string]::Equals($storedFields[$fieldIndex], $currentFields[$fieldIndex], [StringComparison]::Ordinal)) {
+            $differences.Add($fieldNames[$fieldIndex])
+          }
+        }
+        $script:watchdogAuthenticationDiagnostic = "canonical_payload_mismatch:$([string]::Join(',', $differences.ToArray()))"
         return $false
       }
       $expectedTag = Get-WatchdogStateMac ([string]$State.authPayload) $key
