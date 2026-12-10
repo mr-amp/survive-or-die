@@ -3,7 +3,7 @@
 ## Mission 34 — single-instance host deadline monitor (10 December 2026)
 
 - The stop-only VM deadline monitor now acquires a machine-wide, per-VM named mutex before inspecting VM state. A second monitor is rejected without modifying the VM; if the prior process exits unexpectedly, the abandoned mutex is recovered and the monitor resumes only from the existing persisted deadline.
-- Extended the mocked Windows acceptance harness to hold one monitor in a separate process, verify a second monitor is rejected, confirm the first retains its deadline and stops at the original bound, and ensure the duplicate did not issue a VM stop. Hosted CI verification is pending.
+- Extended the mocked Windows acceptance harness to hold one monitor in a separate process, verify a second monitor is rejected, confirm the first retains its deadline and stops at its original bound, and ensure the duplicate did not issue a VM stop. Hosted run `48574690332` passed on exact source commit `c740f936acf40ccf295da38bfc180d9028e23ca9`: Node 20, Node 22, Windows Server 2025 and dependency audit succeeded. Windows logs confirm the duplicate-monitor, deadline-resume, cross-boot fail-closed, owner-stop and existing recovery cases. This verifies mocked PowerShell/Windows mutex behavior only; it does not prove Hyper-V or ProBook operation.
 - This remains a monitor for an already-running VM; it does not bind state to a trusted VM launch, install automatic restart supervision, process missed heartbeats, authenticate persisted state, or survive host reboot. Candidate execution and update activation remain disabled. No score changes are claimed.
 
 
