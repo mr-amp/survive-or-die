@@ -143,26 +143,38 @@ function Get-WatchdogStateMac($State, [byte[]]$Key) {
   }
 }
 function Test-WatchdogStateAuthentication($State) {
+  $script:watchdogAuthenticationDiagnostic = ""
   try {
-    if ($null -eq $State -or [string]$State.authTag -notmatch '^[a-f0-9]{64}$') { return $false }
+    if ($null -eq $State -or [string]$State.authTag -notmatch '^[a-f0-9]{64}$') {
+      $script:watchdogAuthenticationDiagnostic = "missing_or_malformed_tag"
+      return $false
+    }
     $key = Get-WatchdogHmacKey
     try {
-      $expected = [System.Text.Encoding]::ASCII.GetBytes((Get-WatchdogStateMac $State $key))
+      $expectedTag = Get-WatchdogStateMac $State $key
+      $expected = [System.Text.Encoding]::ASCII.GetBytes($expectedTag)
       $provided = [System.Text.Encoding]::ASCII.GetBytes([string]$State.authTag)
-      if ($expected.Length -ne $provided.Length) { return $false }
+      if ($expected.Length -ne $provided.Length) {
+        $script:watchdogAuthenticationDiagnostic = "tag_length_mismatch"
+        return $false
+      }
       $difference = 0
       for ($i = 0; $i -lt $expected.Length; $i++) {
         $difference = $difference -bor ($expected[$i] -bxor $provided[$i])
       }
-      return $difference -eq 0
+      if ($difference -ne 0) {
+        $script:watchdogAuthenticationDiagnostic = "tag_mismatch_expected=$expectedTag_provided=$([string]$State.authTag)"
+        return $false
+      }
+      return $true
     } finally {
       [Array]::Clear($key, 0, $key.Length)
     }
   } catch {
+    $script:watchdogAuthenticationDiagnostic = $_.Exception.Message
     return $false
   }
 }
-
 function Write-InitialWatchdogState {
   $state = [ordered]@{
     format = 2
@@ -272,7 +284,7 @@ try {
     if ($null -eq $saved) {
       $invalidReasons.Add("unreadable")
     } else {
-      if (-not (Test-WatchdogStateAuthentication $saved)) { $invalidReasons.Add("authentication") }
+      if (-not (Test-WatchdogStateAuthentication $saved)) { $invalidReasons.Add("authentication:$script:watchdogAuthenticationDiagnostic") }
       if ($saved.format -ne 2) { $invalidReasons.Add("format") }
       if ($saved.vmName -cne $VmName) { $invalidReasons.Add("vm") }
       if ($saved.bootIdentity -cne (Get-BootIdentity)) { $invalidReasons.Add("boot") }
