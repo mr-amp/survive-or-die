@@ -1,5 +1,12 @@
 # Development status
 
+## Mission 33 — explicit owner stop and cross-boot watchdog recovery (10 December 2026)
+
+- Added `scripts/windows/stop-candidate-vm.ps1`: an explicit owner-invoked, stop-only Hyper-V command. It accepts a bounded VM name, rejects reparse paths, forces an already-running VM Off, confirms the result within a bounded grace period, and only then clears that VM's persisted deadline. It handles an already-Off VM idempotently and reports candidate execution/update activation as false.
+- Added a mocked Windows acceptance harness for bounded stop, confirmed Off state, deadline cleanup, already-Off behavior, and unconfirmed-stop failure. Extended the watchdog harness to verify state bound to another Windows boot forces an ambiguous running VM Off. Hosted CI verification is pending.
+- This does not provide an automatic watchdog service, duplicate-launch lock, missed-heartbeat recovery, trusted VM launch transaction, signed/tamper-resistant launch state, or guest bootstrap. CI does not start Hyper-V or execute candidate code. Candidate execution and update activation remain disabled; no register score changes are claimed.
+
+
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
 ## Mission 32 — resume host deadline state after monitor restart (10 December 2026)
