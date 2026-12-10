@@ -134,7 +134,6 @@ function Get-WatchdogStateCanonicalPayload($State) {
     [string]$payload.vmName,
     [string]$payload.bootIdentity,
     ([int64]$payload.startedTick64).ToString($invariant),
-    [string]$payload.startedAtUtc,
     ([int]$payload.timeoutSeconds).ToString($invariant)
   )
   return [string]::Join("`n", $fields)
@@ -162,7 +161,7 @@ function Test-WatchdogStateAuthentication($State) {
       if ([string]$State.authPayload -cne $reconstructedPayload) {
         $storedFields = [string]$State.authPayload -split "`n"
         $currentFields = [string]$reconstructedPayload -split "`n"
-        $fieldNames = @("format", "vmName", "bootIdentity", "startedTick64", "startedAtUtc", "timeoutSeconds")
+        $fieldNames = @("format", "vmName", "bootIdentity", "startedTick64", "timeoutSeconds")
         $differences = [System.Collections.Generic.List[string]]::new()
         for ($fieldIndex = 0; $fieldIndex -lt $fieldNames.Length; $fieldIndex++) {
           if ($fieldIndex -ge $storedFields.Length -or $fieldIndex -ge $currentFields.Length -or
