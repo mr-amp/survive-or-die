@@ -1,5 +1,12 @@
 # Development status
 
+## Mission 34 — single-instance host deadline monitor (10 December 2026)
+
+- The stop-only VM deadline monitor now acquires a machine-wide, per-VM named mutex before inspecting VM state. A second monitor is rejected without modifying the VM; if the prior process exits unexpectedly, the abandoned mutex is recovered and the monitor resumes only from the existing persisted deadline.
+- Extended the mocked Windows acceptance harness to hold one monitor in a separate process, verify a second monitor is rejected, confirm the first retains its deadline and stops at the original bound, and ensure the duplicate did not issue a VM stop. Hosted CI verification is pending.
+- This remains a monitor for an already-running VM; it does not bind state to a trusted VM launch, install automatic restart supervision, process missed heartbeats, authenticate persisted state, or survive host reboot. Candidate execution and update activation remain disabled. No score changes are claimed.
+
+
 ## Mission 33 — explicit owner stop and cross-boot watchdog recovery (10 December 2026)
 
 - Added `scripts/windows/stop-candidate-vm.ps1`: an explicit owner-invoked, stop-only Hyper-V command. It accepts a bounded VM name, rejects reparse paths, forces an already-running VM Off, confirms the result within a bounded grace period, and only then clears that VM's persisted deadline. It handles an already-Off VM idempotently and reports candidate execution/update activation as false.
