@@ -112,12 +112,16 @@ function Get-WatchdogHmacKey {
 }
 
 function Get-WatchdogStatePayload($State) {
+  $startedAtUtc = [DateTimeOffset]::MinValue
+  if (-not [DateTimeOffset]::TryParse([string]$State.startedAtUtc, [ref]$startedAtUtc)) {
+    throw "Watchdog state timestamp cannot be normalized."
+  }
   return [ordered]@{
     format = [int]$State.format
     vmName = [string]$State.vmName
     bootIdentity = [string]$State.bootIdentity
     startedTick64 = [int64]$State.startedTick64
-    startedAtUtc = [string]$State.startedAtUtc
+    startedAtUtc = $startedAtUtc.ToUniversalTime().ToString("o")
     timeoutSeconds = [int]$State.timeoutSeconds
   }
 }
