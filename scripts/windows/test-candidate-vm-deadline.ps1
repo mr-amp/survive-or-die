@@ -139,6 +139,10 @@ try {
 
   Write-Host "Host deadline monitor acceptance passed: refuses nonrunning VMs, resumes persisted deadlines, forces bounded stops on timeout, malformed state, or cross-boot state, records fail-closed reports and never starts a VM."
 } finally {
+  if ($monitorJob) {
+    if ($monitorJob.State -eq "Running") { Stop-Job -Job $monitorJob -ErrorAction SilentlyContinue }
+    Remove-Job -Job $monitorJob -Force -ErrorAction SilentlyContinue
+  }
   $env:USERPROFILE = $oldProfile
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
