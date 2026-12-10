@@ -163,7 +163,7 @@ function Test-WatchdogStateAuthentication($State) {
         $difference = $difference -bor ($expected[$i] -bxor $provided[$i])
       }
       if ($difference -ne 0) {
-        $script:watchdogAuthenticationDiagnostic = "tag_mismatch_expected=$expectedTag_provided=$([string]$State.authTag)"
+        $script:watchdogAuthenticationDiagnostic = "tag_mismatch_expected=${expectedTag}_provided=$([string]$State.authTag)"
         return $false
       }
       return $true
