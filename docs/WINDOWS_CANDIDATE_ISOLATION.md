@@ -16,6 +16,8 @@ Hyper-V is not available on Windows Home. Windows 11 Pro, Enterprise and Educati
 
 The stop-only deadline monitor takes a machine-wide named mutex keyed by the bounded VM name. A duplicate process fails closed before it queries or changes Hyper-V state. If the monitor process dies, Windows releases the mutex; a replacement can acquire it and must validate and resume the existing persisted deadline. This prevents concurrent monitor instances from racing, but does not install a restart service, bind the state to a trusted VM launch, authenticate the state file, or guarantee recovery after host shutdown.
 
+Hosted run `48574690332` passed the separate-process mutex and deadline-resumption tests on Windows Server 2025. The test substitutes VM queries and stop commands; it did not start a Hyper-V VM and provides no evidence of actual host privilege isolation, task-scheduler restart, or reboot recovery.
+
 ## Required boundary before any runner can be enabled
 
 The host-side trusted controller and policy must remain outside all candidate-writable media. Each run must use a fresh, disposable VM and fresh working disk. The guest starts from a known, owner-verified base image; a candidate cannot alter that image or the host controller.
