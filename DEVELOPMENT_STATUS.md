@@ -1,5 +1,11 @@
 # Development status
 
+## Mission 35 — authenticated watchdog state (10 December 2026)
+
+- The stop-only host deadline monitor now stores a random HMAC key protected with Windows DPAPI for the current owner account, applies an owner/SYSTEM-only ACL to that key and each state file, and authenticates the VM name, boot identity, monotonic start tick, original start time and timeout. Malformed, legacy, modified, cross-VM, cross-timeout and cross-boot records fail closed by requesting the running VM be powered off. The monitor still begins its deadline when invoked for an already-running VM; it is not bound to a trusted launch and a missing record can still cause a new deadline to be established.
+- The mocked Windows acceptance test checks the format/tag and protected key ACL, resumes a failed-stop record after monitor restart, mutates an authenticated deadline and expects fail-closed shutdown, and preserves malformed/cross-boot rejection, duplicate-monitor rejection and bounded stop behavior. Hosted CI verification is pending.
+- DPAPI/HMAC authentication is local at-rest integrity under one Windows account, not hardware-backed attestation or protection against an administrator, key deletion, rollback of a prior valid record, host shutdown, or reboot. No VM is started in CI. Candidate execution and update activation remain disabled; no completion scores change.
+
 ## Mission 34 — single-instance host deadline monitor (10 December 2026)
 
 - The stop-only VM deadline monitor now acquires a machine-wide, per-VM named mutex before inspecting VM state. A second monitor is rejected without modifying the VM; if the prior process exits unexpectedly, the abandoned mutex is recovered and the monitor resumes only from the existing persisted deadline.
