@@ -110,10 +110,28 @@ function Force-StopAndWait([string]$Reason) {
   throw "VM did not reach Off state within the bounded stop grace period after '$Reason'."
 }
 
+$watchdogMutex = $null
+$watchdogMutexAcquired = $false
+
 try {
   Assert-NoReparsePath $isolationRoot
   if (-not (Test-Path -LiteralPath $isolationRoot -PathType Container)) {
     throw "The protected isolation root is missing; watchdog state cannot be stored safely."
+  }
+
+  # A machine-wide, per-VM mutex prevents duplicate monitor processes,
+  # including those running in different logon sessions.
+  $mutexName = "Global\SOD.CandidateVmDeadline.$VmName"
+  $watchdogMutex = [System.Threading.Mutex]::new($false, $mutexName)
+  try {
+    $watchdogMutexAcquired = $watchdogMutex.WaitOne(0)
+  } catch [System.Threading.AbandonedMutexException] {
+    # The prior owner died. We own the abandoned mutex and must resume from
+    # the persisted deadline rather than starting a new interval.
+    $watchdogMutexAcquired = $true
+  }
+  if (-not $watchdogMutexAcquired) {
+    throw "A deadline monitor is already active for VM '$VmName'."
   }
 
   Import-Module Hyper-V -ErrorAction Stop
@@ -182,4 +200,9 @@ try {
   $finalState = if ($script:vm) { [string]$script:vm.State } else { "unavailable" }
   try { $reportPath = Save-WatchdogReport "failed" $finalState $detail; Write-Host "Watchdog failure report: $reportPath" } catch {}
   throw
+} finally {
+  if ($watchdogMutexAcquired -and $watchdogMutex) {
+    try { $watchdogMutex.ReleaseMutex() } catch {}
+  }
+  if ($watchdogMutex) { $watchdogMutex.Dispose() }
 }
