@@ -104,6 +104,39 @@ try {
   Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq 4) "Cross-boot recovery did not force the ambiguous VM Off."
   Assert (-not (Test-Path -LiteralPath $statePath)) "Cross-boot recovery retained invalid watchdog state."
   Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
+
+  # Hold one watchdog in a separate process and prove a second monitor for the
+  # same VM fails closed without issuing any Hyper-V stop command.
+  $global:SOD_WATCH_STATE = "Running"
+  $global:SOD_WATCH_FAIL_STOP = $false
+  $monitorJob = Start-Job -ArgumentList $scriptPath, $root -ScriptBlock {
+    param($watchPath, $ownerProfile)
+    $env:USERPROFILE = $ownerProfile
+    $global:SOD_WATCH_STATE = "Running"
+    function Import-Module { param([string]$Name) }
+    function Get-VM { param([string]$Name) [pscustomobject]@{ Name = $Name; State = "Running" } }
+    function Stop-VM { param([object]$VM, [switch]$TurnOff, [switch]$Confirm) $global:SOD_WATCH_STATE = "Off" }
+    & $watchPath -VmName "SOD-Fixture" -TimeoutSeconds 6 -PollSeconds 1 -StopGraceSeconds 1
+  }
+  $monitorWait = [System.Diagnostics.Stopwatch]::StartNew()
+  while (-not (Test-Path -LiteralPath $statePath) -and $monitorWait.Elapsed.TotalSeconds -lt 10) {
+    if ($monitorJob.State -in @("Failed", "Stopped", "Completed")) { break }
+    Start-Sleep -Milliseconds 100
+  }
+  Assert (Test-Path -LiteralPath $statePath) "The first watchdog did not establish its persisted deadline."
+  $stopsBeforeDuplicate = $global:SOD_WATCH_STOP_CALLS
+  $duplicateRejected = $false
+  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 6 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+  catch { $duplicateRejected = $_.Exception.Message -like "*already active for VM*" }
+  Assert $duplicateRejected "A second watchdog for the same VM was not rejected."
+  Assert ($global:SOD_WATCH_STOP_CALLS -eq $stopsBeforeDuplicate) "The duplicate watchdog changed VM state."
+  $null = Wait-Job -Job $monitorJob -Timeout 10
+  Assert ($monitorJob.State -eq "Completed") "The original watchdog did not finish its bounded deadline."
+  Receive-Job -Job $monitorJob -ErrorAction Stop | Out-Null
+  Remove-Job -Job $monitorJob -Force
+  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
+  Write-Host "Single-instance watchdog acceptance passed: a second process for the same VM is rejected without changing VM state."
+
   Write-Host "Host deadline monitor acceptance passed: refuses nonrunning VMs, resumes persisted deadlines, forces bounded stops on timeout, malformed state, or cross-boot state, records fail-closed reports and never starts a VM."
 } finally {
   $env:USERPROFILE = $oldProfile
