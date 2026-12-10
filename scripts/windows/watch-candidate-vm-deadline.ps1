@@ -19,6 +19,7 @@ $dataRoot = Join-Path $env:USERPROFILE ".automaton"
 $isolationRoot = Join-Path $dataRoot "isolation"
 $logRoot = Join-Path $dataRoot "logs"
 $statePath = Join-Path $isolationRoot "vm-watchdog-$VmName.json"
+$keyPath = Join-Path $isolationRoot "vm-watchdog-hmac-key.dpapi"
 $monitorStartedAtUtc = [DateTimeOffset]::UtcNow
 $timer = [System.Diagnostics.Stopwatch]::StartNew()
 $deadlineTriggered = $false
@@ -47,22 +48,130 @@ function Get-BootIdentity {
   return [string][Math]::Floor($bootTicks / $minuteTicks)
 }
 
+function Set-OwnerOnlyFileAcl([string]$Path) {
+  $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+  $ownerSid = $identity.User
+  if ($null -eq $ownerSid) { throw "Cannot identify the watchdog owner for protected state." }
+  $systemSid = [Security.Principal.SecurityIdentifier]::new("S-1-5-18")
+  $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+  $acl.SetAccessRuleProtection($true, $false)
+  foreach ($rule in @($acl.Access)) { $null = $acl.RemoveAccessRuleSpecific($rule) }
+  $acl.SetOwner($ownerSid)
+  $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+      $ownerSid, [System.Security.AccessControl.FileSystemRights]::FullControl,
+      [System.Security.AccessControl.AccessControlType]::Allow))
+  $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+      $systemSid, [System.Security.AccessControl.FileSystemRights]::FullControl,
+      [System.Security.AccessControl.AccessControlType]::Allow))
+  Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+}
+
+function Get-WatchdogHmacKey {
+  Assert-NoReparsePath $keyPath
+  if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+    $random = [byte[]]::new(32)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($random) } finally { $rng.Dispose() }
+    $keyText = [Convert]::ToBase64String($random)
+    $secure = ConvertTo-SecureString -String $keyText -AsPlainText -Force
+    $encrypted = ConvertFrom-SecureString -SecureString $secure
+    $temporaryPath = "$keyPath.tmp-$([guid]::NewGuid().ToString('N'))"
+    try {
+      [System.IO.File]::WriteAllText($temporaryPath, $encrypted, [System.Text.UTF8Encoding]::new($false))
+      Set-OwnerOnlyFileAcl $temporaryPath
+      [System.IO.File]::Move($temporaryPath, $keyPath)
+    } catch {
+      Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
+      throw "Could not securely create the DPAPI-protected watchdog key: $($_.Exception.Message)"
+    } finally {
+      $secure.Dispose()
+      [Array]::Clear($random, 0, $random.Length)
+      $keyText = $null
+      $encrypted = $null
+    }
+  }
+
+  $protectedText = [System.IO.File]::ReadAllText($keyPath)
+  $secureKey = ConvertTo-SecureString -String $protectedText -ErrorAction Stop
+  $pointer = [IntPtr]::Zero
+  try {
+    $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureKey)
+    $plainText = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+    return [Convert]::FromBase64String($plainText)
+  } catch {
+    throw "The DPAPI watchdog key cannot be decrypted for this owner account."
+  } finally {
+    if ($pointer -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+    $secureKey.Dispose()
+    $protectedText = $null
+    $plainText = $null
+  }
+}
+
+function Get-WatchdogStatePayload($State) {
+  return [ordered]@{
+    format = [int]$State.format
+    vmName = [string]$State.vmName
+    bootIdentity = [string]$State.bootIdentity
+    startedTick64 = [int64]$State.startedTick64
+    startedAtUtc = [string]$State.startedAtUtc
+    timeoutSeconds = [int]$State.timeoutSeconds
+  }
+}
+
+function Get-WatchdogStateMac($State, [byte[]]$Key) {
+  $json = Get-WatchdogStatePayload $State | ConvertTo-Json -Compress -Depth 3
+  $hmac = [System.Security.Cryptography.HMACSHA256]::new($Key)
+  try {
+    $digest = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($json))
+    return [BitConverter]::ToString($digest).Replace("-", "").ToLowerInvariant()
+  } finally {
+    $hmac.Dispose()
+  }
+}
+
+function Test-WatchdogStateAuthentication($State) {
+  try {
+    if ($null -eq $State -or [string]$State.authTag -notmatch '^[a-f0-9]{64}$') { return $false }
+    $key = Get-WatchdogHmacKey
+    try {
+      $expected = [System.Text.Encoding]::ASCII.GetBytes((Get-WatchdogStateMac $State $key))
+      $provided = [System.Text.Encoding]::ASCII.GetBytes([string]$State.authTag)
+      if ($expected.Length -ne $provided.Length) { return $false }
+      $difference = 0
+      for ($i = 0; $i -lt $expected.Length; $i++) {
+        $difference = $difference -bor ($expected[$i] -bxor $provided[$i])
+      }
+      return $difference -eq 0
+    } finally {
+      [Array]::Clear($key, 0, $key.Length)
+    }
+  } catch {
+    return $false
+  }
+}
+
 function Write-InitialWatchdogState {
   $state = [ordered]@{
-    format = 1
+    format = 2
     vmName = $VmName
     bootIdentity = (Get-BootIdentity)
     startedTick64 = [int64][Environment]::TickCount64
     startedAtUtc = $monitorStartedAtUtc.ToString("o")
     timeoutSeconds = $TimeoutSeconds
   }
+  $key = Get-WatchdogHmacKey
+  try { $state.authTag = Get-WatchdogStateMac $state $key }
+  finally { [Array]::Clear($key, 0, $key.Length) }
+
   $temporaryPath = "$statePath.tmp-$([guid]::NewGuid().ToString('N'))"
   [System.IO.File]::WriteAllText($temporaryPath, ($state | ConvertTo-Json -Depth 3), [System.Text.UTF8Encoding]::new($false))
   try {
+    Set-OwnerOnlyFileAcl $temporaryPath
     [System.IO.File]::Move($temporaryPath, $statePath)
   } catch {
     Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
-    throw "Could not atomically create protected watchdog state: $($_.Exception.Message)"
+    throw "Could not atomically create protected authenticated watchdog state: $($_.Exception.Message)"
   }
   return $state
 }
@@ -87,7 +196,7 @@ function Save-WatchdogReport([string]$Result, [string]$FinalState, [string]$Erro
     candidateExecutionEnabled = $false
     updateActivationEnabled = $false
     error = $ErrorText
-    note = "Host-side stop-only monitor for an already-running VM. Deadline state is persisted under the protected isolation root and resumes across monitor-process restarts in the same Windows boot. It does not start a VM, verify guest isolation, attest candidate execution, survive host shutdown, or provide a trusted launch transaction."
+    note = "Host-side stop-only monitor for an already-running VM. Deadline state is persisted under the protected isolation root and resumes across monitor-process restarts in the same Windows boot. It does not start a VM or verify guest isolation; the DPAPI-protected HMAC authenticates local deadline state under the owner account but does not provide a trusted launch transaction or reboot-proof host supervision."
   }
   $temporaryPath = "$reportPath.tmp-$([guid]::NewGuid().ToString('N'))"
   $json = $report | ConvertTo-Json -Depth 4
@@ -149,7 +258,7 @@ try {
     $validStartedAt = [DateTimeOffset]::MinValue
     $stateValid = $false
     if ($null -ne $saved) {
-      $stateValid = $saved.format -eq 1 -and $saved.vmName -ceq $VmName -and
+      $stateValid = (Test-WatchdogStateAuthentication $saved) -and $saved.format -eq 2 -and $saved.vmName -ceq $VmName -and
         $saved.bootIdentity -ceq (Get-BootIdentity) -and $saved.timeoutSeconds -eq $TimeoutSeconds -and
         [int64]::TryParse([string]$saved.startedTick64, [ref]$savedTick64) -and
         $savedTick64 -ge 0 -and $savedTick64 -le $nowTick64 -and
