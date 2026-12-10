@@ -8,6 +8,10 @@ Windows Sandbox is not sufficient for this project's resource contract: its docu
 
 Hyper-V is not available on Windows Home. Windows 11 Pro, Enterprise and Education editions have Hyper-V support; firmware virtualization, SLAT-capable CPU, sufficient RAM and administrative setup are required. The guest Windows image and its licensing are not assumed to be available or free. Do not enable a feature, change firmware, download a guest image or alter the laptop without the owner's review.
 
+## Owner-requested VM stop
+
+`scripts/windows/stop-candidate-vm.ps1 -VmName <name>` is an explicit, stop-only operator control for a prepared VM. It requests a forced power-off, confirms the VM reaches `Off` within a bounded grace period, and removes only that VM's persisted deadline state after shutdown is confirmed. It does not start the VM or invoke the guest helper. If shutdown cannot be confirmed, the command fails and leaves the deadline record intact. The hosted harness mocks Hyper-V commands; actual owner interaction and Hyper-V behavior remain unverified.
+
 ## Required boundary before any runner can be enabled
 
 The host-side trusted controller and policy must remain outside all candidate-writable media. Each run must use a fresh, disposable VM and fresh working disk. The guest starts from a known, owner-verified base image; a candidate cannot alter that image or the host controller.
