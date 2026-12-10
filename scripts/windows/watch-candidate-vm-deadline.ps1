@@ -122,7 +122,7 @@ function Get-WatchdogStatePayload($State) {
   }
 }
 
-function Get-WatchdogStateMac($State, [byte[]]$Key) {
+function Get-WatchdogStateCanonicalPayload($State) {
   $payload = Get-WatchdogStatePayload $State
   $invariant = [Globalization.CultureInfo]::InvariantCulture
   $fields = [string[]]@(
@@ -133,10 +133,13 @@ function Get-WatchdogStateMac($State, [byte[]]$Key) {
     [string]$payload.startedAtUtc,
     ([int]$payload.timeoutSeconds).ToString($invariant)
   )
-  $canonical = [string]::Join("`n", $fields)
+  return [string]::Join("`n", $fields)
+}
+
+function Get-WatchdogStateMac([string]$CanonicalPayload, [byte[]]$Key) {
   $hmac = [System.Security.Cryptography.HMACSHA256]::new($Key)
   try {
-    $digest = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($canonical))
+    $digest = $hmac.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($CanonicalPayload))
     return [BitConverter]::ToString($digest).Replace("-", "").ToLowerInvariant()
   } finally {
     $hmac.Dispose()
@@ -151,7 +154,12 @@ function Test-WatchdogStateAuthentication($State) {
     }
     $key = Get-WatchdogHmacKey
     try {
-      $expectedTag = Get-WatchdogStateMac $State $key
+      $reconstructedPayload = Get-WatchdogStateCanonicalPayload $State
+      if ([string]$State.authPayload -cne $reconstructedPayload) {
+        $script:watchdogAuthenticationDiagnostic = "canonical_payload_mismatch"
+        return $false
+      }
+      $expectedTag = Get-WatchdogStateMac ([string]$State.authPayload) $key
       $expected = [System.Text.Encoding]::ASCII.GetBytes($expectedTag)
       $provided = [System.Text.Encoding]::ASCII.GetBytes([string]$State.authTag)
       if ($expected.Length -ne $provided.Length) {
@@ -185,7 +193,10 @@ function Write-InitialWatchdogState {
     timeoutSeconds = $TimeoutSeconds
   }
   $key = Get-WatchdogHmacKey
-  try { $state.authTag = Get-WatchdogStateMac $state $key }
+  try {
+    $state.authPayload = Get-WatchdogStateCanonicalPayload $state
+    $state.authTag = Get-WatchdogStateMac ([string]$state.authPayload) $key
+  }
   finally { [Array]::Clear($key, 0, $key.Length) }
 
   $temporaryPath = "$statePath.tmp-$([guid]::NewGuid().ToString('N'))"
