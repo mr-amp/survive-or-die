@@ -43,9 +43,12 @@ function Assert-NoReparsePath([string]$Path) {
 }
 
 function Get-BootIdentity {
+  # UtcNow and TickCount64 are sampled separately; rounding to a broad fixed
+  # bucket avoids a false boot change at a minute boundary. A reboot still
+  # resets TickCount64, which independently invalidates any prior deadline.
   $bootTicks = [DateTime]::UtcNow.Ticks - ([int64][Environment]::TickCount64 * [TimeSpan]::TicksPerMillisecond)
-  $minuteTicks = [TimeSpan]::TicksPerMinute
-  return [string][Math]::Floor($bootTicks / $minuteTicks)
+  $identityBucketTicks = [TimeSpan]::FromMinutes(15).Ticks
+  return [string][Math]::Floor($bootTicks / $identityBucketTicks)
 }
 
 function Set-OwnerOnlyFileAcl([string]$Path) {
