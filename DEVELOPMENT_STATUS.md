@@ -2,6 +2,13 @@
 
 Checkpoint for `work/local-first-windows`. This file records repository evidence; it does not certify a Windows installation or continuous operation.
 
+## Mission 32 — resume host deadline state after monitor restart (10 December 2026)
+
+- The stop-only VM monitor now saves its monotonic start tick, Windows boot identity, VM name, timeout and start timestamp under the protected isolation root. A restarted monitor in the same boot resumes elapsed time rather than granting a fresh interval. Corrupt, stale, cross-VM, cross-timeout or cross-boot state forces a running VM off and reports the failure.
+- Extended the mocked Windows acceptance test to simulate a failed stop followed by monitor restart, enforce the original deadline, and force off a VM when persisted state is malformed. The test still does not start a VM or exercise Hyper-V.
+- This does not install or supervise an automatic restart mechanism, does not survive Windows shutdown, and is not yet bound to a trusted VM launch transaction. Candidate execution and update activation remain disabled; no score changes are claimed. Hosted verification is pending.
+
+
 ## Mission 31 — stop-only host VM deadline monitor (6 December 2026)
 
 - Added `scripts/windows/watch-candidate-vm-deadline.ps1`. It accepts only an already-running VM, uses a monotonic host stopwatch, force-powers-off the VM at a bounded timeout, verifies it reaches Off within a bounded grace period, and writes a report that keeps candidate execution and update activation false. It contains no VM start command.
