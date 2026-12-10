@@ -39,6 +39,8 @@ function Start-VM {
 
 try {
   $null = New-Item -ItemType Directory -Force -Path $root
+  $isolationRoot = Join-Path $root ".automaton\\isolation"
+  $null = New-Item -ItemType Directory -Force -Path $isolationRoot
   $failedWhileOff = $false
   $global:SOD_WATCH_STATE = "Off"
   try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
@@ -65,6 +67,14 @@ try {
   try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
   catch { $failedStop = $_.Exception.Message -like "*Simulated Hyper-V stop failure*" }
   Assert $failedStop "The watchdog hid a failed VM stop."
+  $statePath = Join-Path $isolationRoot "vm-watchdog-SOD-Fixture.json"
+  Assert (Test-Path -LiteralPath $statePath) "The watchdog lost its persistent deadline state after a failed stop."
+  $savedState = Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json
+  Assert ($savedState.vmName -eq "SOD-Fixture" -and $savedState.timeoutSeconds -eq 1) "Persistent state was not bound to the VM and timeout."
+  $global:SOD_WATCH_FAIL_STOP = $false
+  & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null
+  Assert ($global:SOD_WATCH_STOP_CALLS -eq 2) "A restarted watchdog did not resume and enforce the persisted deadline."
+  Assert (-not (Test-Path -LiteralPath $statePath)) "The watchdog did not clear its state after confirming the VM was off."
   Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
   Write-Host "Host deadline monitor acceptance passed: refuses nonrunning VMs, forces a bounded stop at timeout, records a fail-closed report and never starts a VM."
 } finally {
