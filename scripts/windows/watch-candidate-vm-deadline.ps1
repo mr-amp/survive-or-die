@@ -268,16 +268,25 @@ try {
     $nowTick64 = [int64][Environment]::TickCount64
     $savedTick64 = 0L
     $validStartedAt = [DateTimeOffset]::MinValue
-    $stateValid = $false
-    if ($null -ne $saved) {
-      $stateValid = (Test-WatchdogStateAuthentication $saved) -and $saved.format -eq 2 -and $saved.vmName -ceq $VmName -and
-        $saved.bootIdentity -ceq (Get-BootIdentity) -and $saved.timeoutSeconds -eq $TimeoutSeconds -and
-        [int64]::TryParse([string]$saved.startedTick64, [ref]$savedTick64) -and
-        $savedTick64 -ge 0 -and $savedTick64 -le $nowTick64 -and
-        [DateTimeOffset]::TryParse([string]$saved.startedAtUtc, [ref]$validStartedAt)
+    $invalidReasons = [System.Collections.Generic.List[string]]::new()
+    if ($null -eq $saved) {
+      $invalidReasons.Add("unreadable")
+    } else {
+      if (-not (Test-WatchdogStateAuthentication $saved)) { $invalidReasons.Add("authentication") }
+      if ($saved.format -ne 2) { $invalidReasons.Add("format") }
+      if ($saved.vmName -cne $VmName) { $invalidReasons.Add("vm") }
+      if ($saved.bootIdentity -cne (Get-BootIdentity)) { $invalidReasons.Add("boot") }
+      if ($saved.timeoutSeconds -ne $TimeoutSeconds) { $invalidReasons.Add("timeout") }
+      if (-not [int64]::TryParse([string]$saved.startedTick64, [ref]$savedTick64)) {
+        $invalidReasons.Add("tick_parse")
+      } elseif ($savedTick64 -lt 0 -or $savedTick64 -gt $nowTick64) {
+        $invalidReasons.Add("tick_range")
+      }
+      if (-not [DateTimeOffset]::TryParse([string]$saved.startedAtUtc, [ref]$validStartedAt)) { $invalidReasons.Add("timestamp") }
     }
+    $stateValid = $invalidReasons.Count -eq 0
     if (-not $stateValid) {
-      $invalidStateText = "Persistent watchdog state is invalid, stale, or bound to another VM, timeout, or boot; forcing the running VM off."
+      $invalidStateText = "Persistent watchdog state is invalid, stale, or bound to another VM, timeout, or boot (checks: $([string]::Join(',', $invalidReasons.ToArray()))); forcing the running VM off."
       $null = Force-StopAndWait "invalid_state_forced_power_off"
       Remove-Item -LiteralPath $statePath -Force
       throw $invalidStateText
