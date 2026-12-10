@@ -51,7 +51,7 @@ function Write-InitialWatchdogState {
   $state = [ordered]@{
     format = 1
     vmName = $VmName
-    bootIdentity = Get-BootIdentity
+    bootIdentity = (Get-BootIdentity)
     startedTick64 = [int64][Environment]::TickCount64
     startedAtUtc = $monitorStartedAtUtc.ToString("o")
     timeoutSeconds = $TimeoutSeconds
@@ -124,15 +124,19 @@ try {
 
   Assert-NoReparsePath $statePath
   if (Test-Path -LiteralPath $statePath -PathType Leaf) {
-    $saved = [System.IO.File]::ReadAllText($statePath) | ConvertFrom-Json
+    $saved = $null
+    try { $saved = [System.IO.File]::ReadAllText($statePath) | ConvertFrom-Json } catch { $saved = $null }
     $nowTick64 = [int64][Environment]::TickCount64
     $savedTick64 = 0L
     $validStartedAt = [DateTimeOffset]::MinValue
-    $stateValid = $saved.format -eq 1 -and $saved.vmName -ceq $VmName -and
-      $saved.bootIdentity -ceq (Get-BootIdentity) -and $saved.timeoutSeconds -eq $TimeoutSeconds -and
-      [int64]::TryParse([string]$saved.startedTick64, [ref]$savedTick64) -and
-      $savedTick64 -ge 0 -and $savedTick64 -le $nowTick64 -and
-      [DateTimeOffset]::TryParse([string]$saved.startedAtUtc, [ref]$validStartedAt)
+    $stateValid = $false
+    if ($null -ne $saved) {
+      $stateValid = $saved.format -eq 1 -and $saved.vmName -ceq $VmName -and
+        $saved.bootIdentity -ceq (Get-BootIdentity) -and $saved.timeoutSeconds -eq $TimeoutSeconds -and
+        [int64]::TryParse([string]$saved.startedTick64, [ref]$savedTick64) -and
+        $savedTick64 -ge 0 -and $savedTick64 -le $nowTick64 -and
+        [DateTimeOffset]::TryParse([string]$saved.startedAtUtc, [ref]$validStartedAt)
+    }
     if (-not $stateValid) {
       $invalidStateText = "Persistent watchdog state is invalid, stale, or bound to another VM, timeout, or boot; forcing the running VM off."
       $null = Force-StopAndWait "invalid_state_forced_power_off"
