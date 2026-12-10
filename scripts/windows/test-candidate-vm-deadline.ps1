@@ -86,7 +86,25 @@ try {
   Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq 3) "Malformed persisted state did not force a fail-closed VM stop."
   Assert (-not (Test-Path -LiteralPath $statePath)) "Malformed watchdog state was not removed after the VM stopped."
   Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
-  Write-Host "Host deadline monitor acceptance passed: refuses nonrunning VMs, resumes persisted deadlines, forces bounded stops on timeout or invalid state, records fail-closed reports and never starts a VM."
+
+  $global:SOD_WATCH_STATE = "Running"
+  $crossBootState = [ordered]@{
+    format = 1
+    vmName = "SOD-Fixture"
+    bootIdentity = "different-windows-boot"
+    startedTick64 = [int64][Environment]::TickCount64
+    startedAtUtc = [DateTimeOffset]::UtcNow.ToString("o")
+    timeoutSeconds = 1
+  }
+  [System.IO.File]::WriteAllText($statePath, ($crossBootState | ConvertTo-Json -Depth 3))
+  $crossBootRejected = $false
+  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+  catch { $crossBootRejected = $_.Exception.Message -like "*invalid, stale, or bound*" }
+  Assert $crossBootRejected "The watchdog accepted a deadline from another Windows boot."
+  Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq 4) "Cross-boot recovery did not force the ambiguous VM Off."
+  Assert (-not (Test-Path -LiteralPath $statePath)) "Cross-boot recovery retained invalid watchdog state."
+  Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
+  Write-Host "Host deadline monitor acceptance passed: refuses nonrunning VMs, resumes persisted deadlines, forces bounded stops on timeout, malformed state, or cross-boot state, records fail-closed reports and never starts a VM."
 } finally {
   $env:USERPROFILE = $oldProfile
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
