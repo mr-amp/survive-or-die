@@ -6,7 +6,8 @@ param(
   [ValidateRange(1,1800)][int]$TimeoutSeconds = 60,
   [ValidateRange(1,5)][int]$MaxAttempts = 3,
   [ValidateRange(1,10)][int]$RetrySeconds = 1,
-  [ValidateRange(1,60)][int]$StopGraceSeconds = 10
+  [ValidateRange(1,60)][int]$StopGraceSeconds = 10,
+  [switch]$IsolatedProcess
 )
 $ErrorActionPreference = "Stop"
 $watchdog = Join-Path $PSScriptRoot "watch-candidate-vm-deadline.ps1"
@@ -20,7 +21,21 @@ try {
     $vm = Get-VM -Name $VmName -ErrorAction Stop
     if ([string]$vm.State -eq "Off") { return }
     try {
-      & $watchdog -VmName $VmName -TimeoutSeconds $TimeoutSeconds -StopGraceSeconds $StopGraceSeconds -RequireExistingDeadline
+      if ($IsolatedProcess) {
+        $engine = (Get-Process -Id $PID -ErrorAction Stop).Path
+        $arguments = @("-NoProfile", "-NonInteractive", "-File", ('"' + $watchdog + '"'), "-VmName", $VmName, "-TimeoutSeconds", $TimeoutSeconds, "-StopGraceSeconds", $StopGraceSeconds, "-RequireExistingDeadline")
+        $child = Start-Process -FilePath $engine -ArgumentList $arguments -PassThru
+        try {
+          if (-not $child.WaitForExit(1000 * ($TimeoutSeconds + $StopGraceSeconds + 15))) {
+            $child.Kill()
+            if (-not $child.WaitForExit(5000)) { throw "Watchdog child termination unconfirmed." }
+            throw "Watchdog child exceeded recovery time budget."
+          }
+          if ($child.ExitCode -ne 0) { throw "Watchdog child returned failure." }
+        } finally { $child.Dispose() }
+      } else {
+        & $watchdog -VmName $VmName -TimeoutSeconds $TimeoutSeconds -StopGraceSeconds $StopGraceSeconds -RequireExistingDeadline
+      }
     } catch {
       Write-Warning "Watchdog recovery attempt $attempt failed."
     }
