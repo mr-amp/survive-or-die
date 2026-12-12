@@ -116,7 +116,9 @@ function Get-WatchdogHmacKey([switch]$AllowCreate) {
 
 function Get-WatchdogStatePayload($State) {
   $startedAtUtc = [DateTimeOffset]::MinValue
-  if (-not [DateTimeOffset]::TryParse([string]$State.startedAtUtc, [ref]$startedAtUtc)) {
+  if ($State.startedAtUtc -is [DateTime] -or $State.startedAtUtc -is [DateTimeOffset]) {
+    $startedAtUtc = [DateTimeOffset]$State.startedAtUtc
+  } elseif (-not [DateTimeOffset]::TryParse([string]$State.startedAtUtc, [ref]$startedAtUtc)) {
     throw "Watchdog state timestamp cannot be normalized."
   }
   return [ordered]@{
@@ -316,7 +318,16 @@ try {
   }
   if (Test-Path -LiteralPath $statePath -PathType Leaf) {
     $saved = $null
-    try { $saved = [System.IO.File]::ReadAllText($statePath) | ConvertFrom-Json } catch { $saved = $null }
+    try {
+      $json = [System.IO.File]::ReadAllText($statePath)
+      # PowerShell 7.5 automatically converts ISO timestamps to DateTime,
+      # losing precision when subsequently cast to a culture-specific string.
+      if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey("DateKind")) {
+        $saved = ConvertFrom-Json -InputObject $json -DateKind String
+      } else {
+        $saved = ConvertFrom-Json -InputObject $json
+      }
+    } catch { $saved = $null }
     $nowTick64 = [int64][Environment]::TickCount64
     $savedTick64 = 0L
     $validStartedAt = [DateTimeOffset]::MinValue
@@ -334,7 +345,9 @@ try {
       } elseif ($savedTick64 -lt 0 -or $savedTick64 -gt $nowTick64) {
         $invalidReasons.Add("tick_range")
       }
-      if (-not [DateTimeOffset]::TryParse([string]$saved.startedAtUtc, [ref]$validStartedAt)) { $invalidReasons.Add("timestamp") }
+      if ($saved.startedAtUtc -is [DateTime] -or $saved.startedAtUtc -is [DateTimeOffset]) {
+        $validStartedAt = [DateTimeOffset]$saved.startedAtUtc
+      } elseif (-not [DateTimeOffset]::TryParse([string]$saved.startedAtUtc, [ref]$validStartedAt)) { $invalidReasons.Add("timestamp") }
     }
     $stateValid = $invalidReasons.Count -eq 0
     if (-not $stateValid) {
