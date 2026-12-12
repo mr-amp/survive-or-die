@@ -166,6 +166,32 @@ try {
   Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq ($before + 1)) "Strict recovery did not force the VM off."
   Assert (-not (Test-Path -LiteralPath $statePath)) "Strict recovery created a replacement deadline."
 
+  # Storage failure must not leave an already-running VM unsupervised.
+  foreach ($scenario in @("missing_root", "directory_state", "paused_vm")) {
+    $global:SOD_WATCH_STATE = "Running"
+    $before = $global:SOD_WATCH_STOP_CALLS
+    if ($scenario -eq "missing_root") {
+      Move-Item -LiteralPath $isolationRoot -Destination "$isolationRoot.saved"
+    } elseif ($scenario -eq "directory_state") {
+      $null = New-Item -ItemType Directory -Path $statePath
+    } else {
+      $global:SOD_WATCH_STATE = "Paused"
+    }
+    try {
+      $rejected = $false
+      try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+      catch { $rejected = $true }
+      Assert $rejected "Watchdog accepted unsafe scenario $scenario."
+      Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq ($before + 1)) "Watchdog did not stop VM for $scenario."
+    } finally {
+      if ($scenario -eq "missing_root") {
+        Move-Item -LiteralPath "$isolationRoot.saved" -Destination $isolationRoot
+      } elseif ($scenario -eq "directory_state") {
+        Remove-Item -LiteralPath $statePath -Force
+      }
+    }
+  }
+
   # Hold one watchdog in a separate process and prove a second monitor for the
   # same VM fails closed without issuing any Hyper-V stop command.
   $global:SOD_WATCH_STATE = "Running"
