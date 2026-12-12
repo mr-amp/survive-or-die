@@ -11,7 +11,9 @@ param(
   [int]$PollSeconds = 1,
 
   [ValidateRange(1, 60)]
-  [int]$StopGraceSeconds = 10
+  [int]$StopGraceSeconds = 10,
+
+  [switch]$RequireExistingDeadline
 )
 
 $ErrorActionPreference = "Stop"
@@ -280,7 +282,7 @@ try {
 
   # A machine-wide, per-VM mutex prevents duplicate monitor processes,
   # including those running in different logon sessions.
-  $mutexName = "Global\SOD.CandidateVmDeadline.$VmName"
+  $mutexName = "Global\SOD.CandidateVmDeadline.$($VmName.ToUpperInvariant())"
   $watchdogMutex = [System.Threading.Mutex]::new($false, $mutexName)
   try {
     $watchdogMutexAcquired = $watchdogMutex.WaitOne(0)
@@ -333,6 +335,10 @@ try {
     $monitorStartedAtUtc = $validStartedAt
     $elapsedOffsetSeconds = ($nowTick64 - $startedTick64) / 1000.0
   } else {
+    if ($RequireExistingDeadline) {
+      $null = Force-StopAndWait "missing_state_forced_power_off"
+      throw "Required persistent watchdog state is missing; forced the running VM off."
+    }
     $saved = Write-InitialWatchdogState
     $startedTick64 = [int64]$saved.startedTick64
   }
@@ -346,7 +352,9 @@ try {
       break
     }
     if ($state -ne "Running") {
-      throw "Unexpected VM state while monitoring: '$state'."
+      $null = Force-StopAndWait "unexpected_state_forced_power_off"
+      Remove-Item -LiteralPath $statePath -Force
+      throw "Unexpected VM state while monitoring: '$state'; forced the VM off."
     }
 
     $elapsedSeconds = $elapsedOffsetSeconds + $timer.Elapsed.TotalSeconds
