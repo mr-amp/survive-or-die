@@ -45,12 +45,11 @@ function Assert-NoReparsePath([string]$Path) {
 }
 
 function Get-BootIdentity {
-  # UtcNow and TickCount64 are sampled separately; rounding to a broad fixed
-  # bucket avoids a false boot change at a minute boundary. A reboot still
-  # resets TickCount64, which independently invalidates any prior deadline.
-  $bootTicks = [DateTime]::UtcNow.Ticks - ([int64][Environment]::TickCount64 * [TimeSpan]::TicksPerMillisecond)
-  $identityBucketTicks = [TimeSpan]::FromMinutes(15).Ticks
-  return [string][Math]::Floor($bootTicks / $identityBucketTicks)
+  $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+  if ($null -eq $os -or $null -eq $os.LastBootUpTime) {
+    throw "Cannot establish Windows boot identity."
+  }
+  return ([DateTime]$os.LastBootUpTime).ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Set-OwnerOnlyFileAcl([string]$Path) {
@@ -204,7 +203,7 @@ function Test-WatchdogStateAuthentication($State) {
 }
 function Write-InitialWatchdogState {
   $state = [ordered]@{
-    format = 3
+    format = 4
     vmName = $VmName
     bootIdentity = (Get-BootIdentity)
     startedTick64 = [int64][Environment]::TickCount64
@@ -336,9 +335,11 @@ try {
       $invalidReasons.Add("unreadable")
     } else {
       if (-not (Test-WatchdogStateAuthentication $saved)) { $invalidReasons.Add("authentication:$script:watchdogAuthenticationDiagnostic") }
-      if ($saved.format -ne 3) { $invalidReasons.Add("format") }
+      if ($saved.format -ne 4) { $invalidReasons.Add("format") }
       if ($saved.vmName -cne $VmName) { $invalidReasons.Add("vm") }
-      if ($saved.bootIdentity -cne (Get-BootIdentity)) { $invalidReasons.Add("boot") }
+      try {
+        if ($saved.bootIdentity -cne (Get-BootIdentity)) { $invalidReasons.Add("boot") }
+      } catch { $invalidReasons.Add("boot_unavailable") }
       if ($saved.timeoutSeconds -ne $TimeoutSeconds) { $invalidReasons.Add("timeout") }
       if (-not [int64]::TryParse([string]$saved.startedTick64, [ref]$savedTick64)) {
         $invalidReasons.Add("tick_parse")
