@@ -192,6 +192,22 @@ try {
     }
   }
 
+  # A genuine authenticated record must be rejected when the reported boot changes.
+  $global:SOD_WATCH_STATE = "Running"
+  $global:SOD_WATCH_FAIL_STOP = $true
+  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null } catch {}
+  $global:SOD_WATCH_FAIL_STOP = $false
+  function Get-CimInstance {
+    [CmdletBinding()] param([string]$ClassName)
+    [pscustomobject]@{ LastBootUpTime = [DateTime]::UtcNow.AddYears(-10) }
+  }
+  try {
+    $bootRejected = $false
+    try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+    catch { $bootRejected = $_.Exception.Message -like "*boot*" }
+    Assert ($bootRejected -and $global:SOD_WATCH_STATE -eq "Off") "Authenticated prior-boot record was not rejected."
+  } finally { Remove-Item Function:Get-CimInstance -ErrorAction SilentlyContinue }
+
   # Hold one watchdog in a separate process and prove a second monitor for the
   # same VM fails closed without issuing any Hyper-V stop command.
   $global:SOD_WATCH_STATE = "Running"
