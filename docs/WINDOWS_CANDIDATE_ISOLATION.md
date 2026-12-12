@@ -90,3 +90,7 @@ Hosted run `48587648244` passed exact source commit `c3a9b5f9ccb7c5613cf096bca2d
 ### Mission 36–37 candidate (unverified)
 
 Format 3 includes the normalized original timestamp in the authenticated payload. Verification refuses missing keys rather than generating replacements. The watchdog supports opt-in strict recovery, uses a case-normalized mutex and a single monotonic deadline origin. Mission 37 requests a forced stop for unsafe or missing state storage, failed initial state creation and unexpected initial VM states other than Off. Mocked tests cover missing storage, a directory in place of the state file and a paused VM. These changes do not establish a trusted launch transaction or autonomous supervision; candidate execution and activation remain disabled. Hosted verification and physical acceptance are pending.
+
+### Mission 38 candidate — bounded recovery supervisor
+
+`recover-candidate-vm-deadline.ps1` provides explicit owner-invoked, stop-only recovery with a separate case-normalized supervisor mutex, strict existing-deadline enforcement, bounded retries and an Off-state confirmation. Exhaustion throws rather than claiming success. The mocked recovery harness is invoked by the existing deadline acceptance harness. This is not a background service, heartbeat detector, trusted launch transaction or independent enforcement mechanism; a hung watchdog call is not bounded by the retry count. No VM is started and candidate execution and activation remain disabled. Hosted verification pending.
