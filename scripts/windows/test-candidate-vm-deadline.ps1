@@ -156,6 +156,16 @@ try {
     }
   }
 
+  # Recovery must never grant a fresh deadline when the record is missing.
+  $global:SOD_WATCH_STATE = "Running"
+  $before = $global:SOD_WATCH_STOP_CALLS
+  $missingRejected = $false
+  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 -RequireExistingDeadline | Out-Null }
+  catch { $missingRejected = $_.Exception.Message -like "*Required persistent watchdog state is missing*" }
+  Assert $missingRejected "Strict recovery accepted a missing deadline."
+  Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq ($before + 1)) "Strict recovery did not force the VM off."
+  Assert (-not (Test-Path -LiteralPath $statePath)) "Strict recovery created a replacement deadline."
+
   # Hold one watchdog in a separate process and prove a second monitor for the
   # same VM fails closed without issuing any Hyper-V stop command.
   $global:SOD_WATCH_STATE = "Running"
@@ -177,7 +187,7 @@ try {
   Assert (Test-Path -LiteralPath $statePath) "The first watchdog did not establish its persisted deadline."
   $stopsBeforeDuplicate = $global:SOD_WATCH_STOP_CALLS
   $duplicateRejected = $false
-  try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 6 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+  try { & $scriptPath -VmName "sod-fixture" -TimeoutSeconds 6 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
   catch { $duplicateRejected = $_.Exception.Message -like "*already active for VM*" }
   Assert $duplicateRejected "A second watchdog for the same VM was not rejected."
   Assert ($global:SOD_WATCH_STOP_CALLS -eq $stopsBeforeDuplicate) "The duplicate watchdog changed VM state."
