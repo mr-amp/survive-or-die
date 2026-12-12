@@ -236,3 +236,6 @@ try {
   $env:USERPROFILE = $oldProfile
   Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# Run the recovery supervisor fixture as part of the existing hosted harness.
+& (Join-Path $PSScriptRoot "test-candidate-vm-recovery.ps1")
