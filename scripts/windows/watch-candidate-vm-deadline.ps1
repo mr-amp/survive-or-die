@@ -69,9 +69,10 @@ function Set-OwnerOnlyFileAcl([string]$Path) {
   Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
 }
 
-function Get-WatchdogHmacKey {
+function Get-WatchdogHmacKey([switch]$AllowCreate) {
   Assert-NoReparsePath $keyPath
   if (-not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+    if (-not $AllowCreate) { throw "Existing watchdog key is missing." }
     $random = [byte[]]::new(32)
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($random) } finally { $rng.Dispose() }
@@ -134,6 +135,7 @@ function Get-WatchdogStateCanonicalPayload($State) {
     [string]$payload.vmName,
     [string]$payload.bootIdentity,
     ([int64]$payload.startedTick64).ToString($invariant),
+    [string]$payload.startedAtUtc,
     ([int]$payload.timeoutSeconds).ToString($invariant)
   )
   return [string]::Join("`n", $fields)
@@ -161,7 +163,7 @@ function Test-WatchdogStateAuthentication($State) {
       if ([string]$State.authPayload -cne $reconstructedPayload) {
         $storedFields = [string]$State.authPayload -split "`n"
         $currentFields = [string]$reconstructedPayload -split "`n"
-        $fieldNames = @("format", "vmName", "bootIdentity", "startedTick64", "timeoutSeconds")
+        $fieldNames = @("format", "vmName", "bootIdentity", "startedTick64", "startedAtUtc", "timeoutSeconds")
         $differences = [System.Collections.Generic.List[string]]::new()
         for ($fieldIndex = 0; $fieldIndex -lt $fieldNames.Length; $fieldIndex++) {
           if ($fieldIndex -ge $storedFields.Length -or $fieldIndex -ge $currentFields.Length -or
@@ -184,7 +186,7 @@ function Test-WatchdogStateAuthentication($State) {
         $difference = $difference -bor ($expected[$i] -bxor $provided[$i])
       }
       if ($difference -ne 0) {
-        $script:watchdogAuthenticationDiagnostic = "tag_mismatch_expected=${expectedTag}_provided=$([string]$State.authTag)"
+        $script:watchdogAuthenticationDiagnostic = "tag_mismatch"
         return $false
       }
       return $true
@@ -198,14 +200,14 @@ function Test-WatchdogStateAuthentication($State) {
 }
 function Write-InitialWatchdogState {
   $state = [ordered]@{
-    format = 2
+    format = 3
     vmName = $VmName
     bootIdentity = (Get-BootIdentity)
     startedTick64 = [int64][Environment]::TickCount64
     startedAtUtc = $monitorStartedAtUtc.ToString("o")
     timeoutSeconds = $TimeoutSeconds
   }
-  $key = Get-WatchdogHmacKey
+  $key = Get-WatchdogHmacKey -AllowCreate
   try {
     $state.authPayload = Get-WatchdogStateCanonicalPayload $state
     $state.authTag = Get-WatchdogStateMac ([string]$state.authPayload) $key
@@ -309,7 +311,7 @@ try {
       $invalidReasons.Add("unreadable")
     } else {
       if (-not (Test-WatchdogStateAuthentication $saved)) { $invalidReasons.Add("authentication:$script:watchdogAuthenticationDiagnostic") }
-      if ($saved.format -ne 2) { $invalidReasons.Add("format") }
+      if ($saved.format -ne 3) { $invalidReasons.Add("format") }
       if ($saved.vmName -cne $VmName) { $invalidReasons.Add("vm") }
       if ($saved.bootIdentity -cne (Get-BootIdentity)) { $invalidReasons.Add("boot") }
       if ($saved.timeoutSeconds -ne $TimeoutSeconds) { $invalidReasons.Add("timeout") }
