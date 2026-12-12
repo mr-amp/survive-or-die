@@ -275,11 +275,6 @@ $watchdogMutex = $null
 $watchdogMutexAcquired = $false
 
 try {
-  Assert-NoReparsePath $isolationRoot
-  if (-not (Test-Path -LiteralPath $isolationRoot -PathType Container)) {
-    throw "The protected isolation root is missing; watchdog state cannot be stored safely."
-  }
-
   # A machine-wide, per-VM mutex prevents duplicate monitor processes,
   # including those running in different logon sessions.
   $mutexName = "Global\SOD.CandidateVmDeadline.$($VmName.ToUpperInvariant())"
@@ -298,10 +293,27 @@ try {
   Import-Module Hyper-V -ErrorAction Stop
   $script:vm = Get-VM -Name $VmName -ErrorAction Stop
   if ([string]$script:vm.State -ne "Running") {
+    if ([string]$script:vm.State -ne "Off") {
+      $null = Force-StopAndWait "unexpected_initial_state_forced_power_off"
+      throw "Unexpected initial VM state; forced the VM off."
+    }
     throw "Watchdog only monitors an already-running VM; observed state '$($script:vm.State)'."
   }
 
-  Assert-NoReparsePath $statePath
+  try {
+    Assert-NoReparsePath $isolationRoot
+    if (-not (Test-Path -LiteralPath $isolationRoot -PathType Container)) {
+      throw "The protected isolation root is missing; watchdog state cannot be stored safely."
+    }
+    Assert-NoReparsePath $statePath
+    if ((Test-Path -LiteralPath $statePath) -and -not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
+      throw "Watchdog state path is not a file."
+    }
+  } catch {
+    $storageError = $_.Exception.Message
+    $null = Force-StopAndWait "unsafe_storage_forced_power_off"
+    throw $storageError
+  }
   if (Test-Path -LiteralPath $statePath -PathType Leaf) {
     $saved = $null
     try { $saved = [System.IO.File]::ReadAllText($statePath) | ConvertFrom-Json } catch { $saved = $null }
@@ -339,7 +351,11 @@ try {
       $null = Force-StopAndWait "missing_state_forced_power_off"
       throw "Required persistent watchdog state is missing; forced the running VM off."
     }
-    $saved = Write-InitialWatchdogState
+    try { $saved = Write-InitialWatchdogState } catch {
+      $storageError = $_.Exception.Message
+      $null = Force-StopAndWait "state_creation_failed_forced_power_off"
+      throw $storageError
+    }
     $startedTick64 = [int64]$saved.startedTick64
   }
 
