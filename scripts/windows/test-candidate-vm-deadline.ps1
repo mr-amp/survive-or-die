@@ -71,7 +71,7 @@ try {
   Assert (Test-Path -LiteralPath $statePath) "The watchdog lost its persistent deadline state after a failed stop."
   $savedState = Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json
   Assert ($savedState.vmName -eq "SOD-Fixture" -and $savedState.timeoutSeconds -eq 1) "Persistent state was not bound to the VM and timeout."
-  Assert ($savedState.format -eq 2 -and [string]$savedState.authTag -match '^[a-f0-9]{64}$') "Watchdog state was not authenticated with an HMAC."
+  Assert ($savedState.format -eq 3 -and [string]$savedState.authTag -match '^[a-f0-9]{64}$') "Watchdog state was not authenticated with an HMAC."
   $keyPath = Join-Path $isolationRoot "vm-watchdog-hmac-key.dpapi"
   Assert (Test-Path -LiteralPath $keyPath -PathType Leaf) "The owner DPAPI key was not persisted."
   $keyAcl = Get-Acl -LiteralPath $keyPath
@@ -127,6 +127,34 @@ try {
   Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq 5) "Modified authenticated state did not force the ambiguous VM Off."
   Assert (-not (Test-Path -LiteralPath $statePath)) "Modified authenticated state was retained after fail-closed shutdown."
   Assert ($global:SOD_WATCH_START_CALLS -eq 0) "The watchdog attempted to start a VM."
+
+  # A changed timestamp must invalidate the authenticated record, even when
+  # the monotonic deadline and timeout are unchanged.
+  foreach ($mutation in @("timestamp", "missing_key")) {
+    $global:SOD_WATCH_STATE = "Running"
+    $global:SOD_WATCH_FAIL_STOP = $true
+    $savedForMutation = $false
+    try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+    catch { $savedForMutation = $_.Exception.Message -like "*Simulated Hyper-V stop failure*" }
+    Assert $savedForMutation "Could not establish state for $mutation."
+    if ($mutation -eq "timestamp") {
+      $modified = Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json
+      $modified.startedAtUtc = [DateTimeOffset]::UtcNow.AddDays(-1).ToString("o")
+      [System.IO.File]::WriteAllText($statePath, ($modified | ConvertTo-Json -Depth 3))
+    } else {
+      Remove-Item -LiteralPath $keyPath -Force
+    }
+    $global:SOD_WATCH_FAIL_STOP = $false
+    $rejected = $false
+    $before = $global:SOD_WATCH_STOP_CALLS
+    try { & $scriptPath -VmName "SOD-Fixture" -TimeoutSeconds 1 -PollSeconds 1 -StopGraceSeconds 1 | Out-Null }
+    catch { $rejected = $_.Exception.Message -like "*invalid, stale, or bound*" }
+    Assert $rejected "Watchdog accepted $mutation."
+    Assert ($global:SOD_WATCH_STATE -eq "Off" -and $global:SOD_WATCH_STOP_CALLS -eq ($before + 1)) "Watchdog failed to stop after $mutation."
+    if ($mutation -eq "missing_key") {
+      Assert (-not (Test-Path -LiteralPath $keyPath)) "Verification silently recreated the missing key."
+    }
+  }
 
   # Hold one watchdog in a separate process and prove a second monitor for the
   # same VM fails closed without issuing any Hyper-V stop command.
