@@ -71,7 +71,7 @@ try {
   Assert (Test-Path -LiteralPath $statePath) "The watchdog lost its persistent deadline state after a failed stop."
   $savedState = Get-Content -Raw -LiteralPath $statePath | ConvertFrom-Json
   Assert ($savedState.vmName -eq "SOD-Fixture" -and $savedState.timeoutSeconds -eq 1) "Persistent state was not bound to the VM and timeout."
-  Assert ($savedState.format -eq 3 -and [string]$savedState.authTag -match '^[a-f0-9]{64}$') "Watchdog state was not authenticated with an HMAC."
+  Assert ($savedState.format -eq 4 -and [string]$savedState.authTag -match '^[a-f0-9]{64}$') "Watchdog state was not authenticated with an HMAC."
   $keyPath = Join-Path $isolationRoot "vm-watchdog-hmac-key.dpapi"
   Assert (Test-Path -LiteralPath $keyPath -PathType Leaf) "The owner DPAPI key was not persisted."
   $keyAcl = Get-Acl -LiteralPath $keyPath
