@@ -239,7 +239,7 @@ function Save-WatchdogReport([string]$Result, [string]$FinalState, [string]$Erro
     monitorStartedAtUtc = $monitorStartedAtUtc.ToString("o")
     startedTick64 = $startedTick64
     resumedElapsedSeconds = [Math]::Round($elapsedOffsetSeconds, 3)
-    monitoredSeconds = [Math]::Round($elapsedOffsetSeconds + $timer.Elapsed.TotalSeconds, 3)
+    monitoredSeconds = if ($startedTick64 -gt 0) { [Math]::Round([Math]::Max(0, ([int64][Environment]::TickCount64 - $startedTick64) / 1000.0), 3) } else { [Math]::Round($timer.Elapsed.TotalSeconds, 3) }
     timeoutSeconds = $TimeoutSeconds
     result = $Result
     hostDeadlineTriggered = $deadlineTriggered
@@ -357,7 +357,11 @@ try {
       throw "Unexpected VM state while monitoring: '$state'; forced the VM off."
     }
 
-    $elapsedSeconds = $elapsedOffsetSeconds + $timer.Elapsed.TotalSeconds
+    $elapsedSeconds = ([int64][Environment]::TickCount64 - $startedTick64) / 1000.0
+    if ($elapsedSeconds -lt 0) {
+      $null = Force-StopAndWait "invalid_monotonic_clock_forced_power_off"
+      throw "Monotonic clock moved behind the authenticated deadline start."
+    }
     if ($elapsedSeconds -ge $TimeoutSeconds) {
       $null = Force-StopAndWait "forced_power_off_at_deadline"
       Remove-Item -LiteralPath $statePath -Force
